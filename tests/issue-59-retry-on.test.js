@@ -455,6 +455,8 @@ test("retryOn: ['error'] 适配器 reject 非 Error 值也能重试并保留可�
             flakyString: {
                 async execute() {
                     calls += 1;
+                    // 刻意抛字符串：验证引擎对非 Error 拒绝值的处理
+                    // eslint-disable-next-line no-throw-literal
                     if (calls === 1) throw "socket 拒绝";
                     return { status: 200, headers: {}, body: { ready: true }, bodyText: null };
                 }

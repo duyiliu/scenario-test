@@ -183,6 +183,8 @@ test("#119：客户端中断后立即销毁上游请求", async () => {
         proxyRequest(clientRequest, response, `http://127.0.0.1:${backendPort}`, { timeoutMs: 30000 });
         // 等上游真正开始响应，再模拟浏览器关闭页面（请求 aborted + 下游 close）
         const startDeadline = Date.now() + 3000;
+        // upstreamStarted 由上游 server 的回调置位，静态分析看不到这条写入路径
+        // eslint-disable-next-line no-unmodified-loop-condition
         while (!upstreamStarted && Date.now() < startDeadline) {
             await new Promise((resolve) => setTimeout(resolve, 10));
         }
@@ -190,6 +192,8 @@ test("#119：客户端中断后立即销毁上游请求", async () => {
         clientRequest.emit("aborted");
         response.destroy();
         const deadline = Date.now() + 3000;
+        // upstreamClosed 同理，由 close/aborted 事件回调置位
+        // eslint-disable-next-line no-unmodified-loop-condition
         while (!upstreamClosed && Date.now() < deadline) {
             await new Promise((resolve) => setTimeout(resolve, 20));
         }

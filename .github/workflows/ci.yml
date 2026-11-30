@@ -25,6 +25,8 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: npm
       - run: npm ci
+      # lint 先跑：秒级，能在昂贵构建前挡掉未定义变量、重复声明这类真错误
+      - run: npm run lint
       # 构建链要求 Node 22+（Tailwind CSS 4 的 oxide + engines 下限）
       - run: npm run build
       # v24 起构建产物不入库：没有"stale dist"可查，改为查产物完整性——
