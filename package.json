@@ -39,8 +39,9 @@
     "test:mutation": "node --test tests/mutation/run-mutations.selftest.test.js && node tests/mutation/run-mutations.mjs",
     "test:ui-style": "node tests/ui-style.test.mjs",
     "test:all": "npm run test:unit && npm run test:browser && npm run test:browser-comprehensive && npm run test:browser-comprehensive:dist && npm run test:ui-style && npm run test:e2e",
+    "lint": "eslint \"src/**/*.js\" \"scripts/**/*.mjs\" \"tests/**/*.js\" \"tests/**/*.mjs\" \"examples/**/*.mjs\"",
     "check:eol": "node scripts/check-eol.mjs",
-    "check": "npm run build && npm run test:unit && npm run test:browser && npm run test:browser-comprehensive && npm run test:browser-comprehensive:dist",
+    "check": "npm run lint && npm run build && npm run test:unit && npm run test:browser && npm run test:browser-comprehensive && npm run test:browser-comprehensive:dist",
     "check:all": "npm run check && npm run test:ui-style && npm run test:e2e && npm run check:eol"
   },
   "dependencies": {
@@ -49,6 +50,7 @@
   "devDependencies": {
     "@tailwindcss/postcss": "^4.3.3",
     "esbuild": "0.25.8",
+    "eslint": "^10.15.0",
     "playwright": "1.55.1",
     "postcss": "^8.5.18",
     "tailwindcss": "^4.3.3",

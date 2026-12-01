@@ -48,6 +48,8 @@ test("resolveClone 与 resolve(clone(...)) 等价：模板、undefined 键、数
 });
 
 test("resolveClone：undefined 键剥离、数组空位/undefined 补 null（与 JSON 语义一致）", () => {
+    // 刻意构造稀疏数组，用于验证与 JSON 语义一致的补 null 行为
+    // eslint-disable-next-line no-sparse-arrays
     const sparse = [1, , 3];
     const actual = resolveClone({ a: undefined, b: 1, list: [undefined, "x", sparse] }, runtime);
     assert.deepEqual(actual, { b: 1, list: [null, "x", [1, null, 3]] });

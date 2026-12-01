@@ -54,7 +54,7 @@ export function mountE2E(root, options = {}) {
   }
   function setActive(value) { panelActive = !!value; if (panelActive) { syncTheme(); state(); } }
   function setSpec(spec) { if (spec && specs.includes(spec) && spec !== selected) { selected = spec; listing(); show(); } }
-const $=id=>root.querySelector('#'+id);let specs=[],selected='',active=null,running=false,rev=0,stepFilter='all';
+const $=id=>root.querySelector('#'+id);let specs=[],selected='',active=null,running=false,rev=0,stepFilter='all',liveLog='',liveData=null,liveRunId=null;
 const CHECK='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>';
 const CROSS='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>';
 function controls(){ $('run').disabled=running||!selected;$('headed').disabled=running;$('stop').disabled=!running;$('stop').textContent=running?'停止运行':'停止运行';$('active-run').textContent=running?'正在执行：'+(active||'未知'):'每个场景使用自己的账号与独立登录状态';$('status').className='status'+(running&&active===selected?' running':''); }

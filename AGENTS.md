@@ -22,7 +22,8 @@ npm run test:browser   # Playwright 浏览器测试（tests/browser.test.mjs）
 npm run test:ui-style  # 工作台视觉回归（Playwright）
 npm run test:e2e       # 确定性发布消费链：真实执行安装脚本 + 初始化工程 run（tests/e2e/）
 npm run test:all       # unit + browser + ui-style
-npm run check          # npm run build && test:unit && test:browser
+npm run lint           # ESLint 静态检查（只查缺陷类规则，不查格式；CI 与 check 的第一道）
+npm run check          # npm run lint && build && test:unit && test:browser
 npm run check:all      # check + ui-style + e2e + 行尾审计
 npm run check:eol      # 行尾审计：检测索引/工作区 CRLF 幻影改动（只读）
 ```
@@ -118,6 +119,12 @@ node tests/fixtures/scenario-design/summarize.mjs tests/fixtures/scenario-design
 **以上全部在 `.gitignore` 中，不进版本库**。`npm test` 检测到产物缺失或比源码旧时会自动先构建一次，因此克隆后无需手动 build。
 
 若修改了 `package.json` 的版本号或 DSL，请运行 `npm run build` 以一致地重新生成。
+
+## 交付与纠错（取经团队规范）
+
+- **交付必须附 proof**：测试输出、`npm run check`/`check:all` 结果、相关 diff 文件列表，至少一项可验证产物；缺 proof 段 = 自动打回，不算完成。
+- **被打回必须落成检查**：同一问题被打回一次，问自己"能不能变成确定性检查"——能写成 `tests/` 断言、`contract.js` 校验、`check:eol` 或 lint 规则的，落成代码；不能代码化的（如"改动越界"），落成 AGENTS.md 条目。绝不再只在对话里提醒一遍。
+- **proof 里的 diff 口径**：`git diff` 要剔出构建产物（`dist/*`、`src/**/*.generated.js`、`skills/**/runtime/`、`release/`）——这些是 `npm run build` / `build:runtime` 的机械产物，不算任务范围；实质改动只看 `src/`、`tests/` 等手写文件。
 
 ## 发版
 
