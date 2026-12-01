@@ -502,3 +502,43 @@ test("平台声明无效（空数组）→ infra，不静默排除也不冒充�
         assertSingleCleanReport(run, copiesBefore);
     });
 });
+
+test("分片：--shard 2/2 只跑偶数位变异体，报告记录分片且总数按分片计", () => {
+    withRepo({ lib: BASE_LIB, testSource: BASE_TEST }, (dir, copiesBefore) => {
+        const mutations = writeMutations(dir, ["T01", "T02", "T03", "T04"].map((id) => ({
+            id,
+            description: `${id} answer 41→42`,
+            file: "src/lib.js",
+            find: "return 41;",
+            replace: "return 42;",
+            testFile: SYNTH_TEST,
+            testName: "S1 answer 返回 41",
+            expect: "killed"
+        })));
+        const run = runRunner(dir, { mutations, args: ["--shard", "2/2"] });
+        assert.equal(run.result.status, 0, run.result.stderr);
+        assert.equal(run.report.shard, "2/2");
+        assert.equal(run.report.summary.total, 2);
+        assert.deepEqual(run.report.results.map((item) => item.id), ["T02", "T04"]);
+        assertSingleCleanReport(run, copiesBefore);
+    });
+});
+
+test("分片：非法 --shard 参数 exit 2 且不产出报告", () => {
+    withRepo({ lib: BASE_LIB, testSource: BASE_TEST }, (dir) => {
+        const mutations = writeMutations(dir, [{
+            id: "T90",
+            description: "answer 41→42",
+            file: "src/lib.js",
+            find: "return 41;",
+            replace: "return 42;",
+            testFile: SYNTH_TEST,
+            testName: "S1 answer 返回 41",
+            expect: "killed"
+        }]);
+        const run = runRunner(dir, { mutations, args: ["--shard", "4/3"] });
+        assert.equal(run.result.status, 2);
+        assert.match(run.result.stderr, /--shard 需要/);
+        assert.equal(run.reportFiles.length, 0, "参数错误不应产出变异报告");
+    });
+});

@@ -133,11 +133,16 @@ jobs:
       - run: npm run test:e2e
 
   mutation:
-    name: bounded mutation tests
+    name: bounded mutation tests (shard ${{ matrix.shard }}/3)
     runs-on: ubuntu-24.04
-    # 30 分钟量级，只在 master 推送跑；PR 靠 unit/types/browser 把关
+    # 50 个变异体按 3 片并行：每个 shard 独立 runner、独立隔离副本，
+    # 不共享 spawnSync 峰值（214 无 swap 的教训只影响单机多实例，不适用于 CI matrix）。
     if: github.event_name == 'push'
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -145,10 +150,10 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: npm run test:mutation
+      - run: npm run test:mutation -- --shard ${{ matrix.shard }}/3
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: mutation-evidence
+          name: mutation-evidence-shard-${{ matrix.shard }}
           path: tests/mutation/artifacts/
           retention-days: 7

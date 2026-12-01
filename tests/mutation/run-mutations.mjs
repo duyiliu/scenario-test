@@ -24,6 +24,7 @@
 // 用法：
 //   node tests/mutation/run-mutations.mjs                  # 跑全部变异体
 //   node tests/mutation/run-mutations.mjs --only M02       # 只跑指定 id（可逗号分隔）
+//   node tests/mutation/run-mutations.mjs --shard 1/3      # 只跑第 1 片（共 3 片，CI 并行用）
 //   node tests/mutation/run-mutations.mjs --keep           # 保留隔离副本目录便于排查
 //   node tests/mutation/run-mutations.mjs --json           # 机器可读结果到 stdout
 //   node tests/mutation/run-mutations.mjs --timeout 60     # 单个测试文件的超时秒数（默认 180）
@@ -43,6 +44,7 @@ const defaultRepoRoot = path.resolve(here, "../..");
 function parseArgs(argv) {
     const options = {
         only: null,
+        shard: null,
         keep: false,
         json: false,
         timeoutMs: 180000,
@@ -52,6 +54,17 @@ function parseArgs(argv) {
     for (let index = 0; index < argv.length; index += 1) {
         const arg = argv[index];
         if (arg === "--only") options.only = String(argv[++index] || "").split(",").map((item) => item.trim()).filter(Boolean);
+        else if (arg === "--shard") {
+            const raw = String(argv[++index] || "");
+            const match = /^(\d+)\/(\d+)$/.exec(raw);
+            const shardIndex = match ? Number(match[1]) : NaN;
+            const shardCount = match ? Number(match[2]) : NaN;
+            if (!match || shardIndex < 1 || shardCount < 1 || shardIndex > shardCount) {
+                console.error(`--shard 需要 <i>/<n> 且 1 <= i <= n：${raw}`);
+                process.exit(2);
+            }
+            options.shard = { index: shardIndex, count: shardCount };
+        }
         else if (arg === "--keep") options.keep = true;
         else if (arg === "--json") options.json = true;
         else if (arg === "--timeout") options.timeoutMs = Number(argv[++index]) * 1000;
@@ -337,12 +350,21 @@ async function main() {
         console.error(`无法加载变异体清单: ${error.message}`);
         process.exit(2);
     }
-    const selected = options.only?.length
+    let selected = options.only?.length
         ? allMutations.filter((item) => options.only.some((token) => item.id === token || item.id.startsWith(token)))
         : allMutations;
     if (!selected.length) {
         console.error(`未匹配任何变异体：${options.only?.join(",")}`);
         process.exit(2);
+    }
+    if (options.shard) {
+        const { index: shardIndex, count: shardCount } = options.shard;
+        // 按筛选后的顺序取模分片：同一份清单在任何分片数下都稳定，各片数量相差不超过 1。
+        selected = selected.filter((_, position) => position % shardCount === shardIndex - 1);
+        if (!selected.length) {
+            console.error(`分片 ${shardIndex}/${shardCount} 未分配到变异体（筛选后共 ${allMutations.length} 个）`);
+            process.exit(2);
+        }
     }
 
     const report = {
@@ -351,6 +373,7 @@ async function main() {
         repoRoot: options.repoRoot,
         node: process.version,
         platform: `${process.platform}/${process.arch}`,
+        shard: options.shard ? `${options.shard.index}/${options.shard.count}` : null,
         baseline: null,
         checkouts: {},
         dependencies: null,
