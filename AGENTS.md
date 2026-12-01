@@ -22,6 +22,7 @@ npm run test:browser   # Playwright 浏览器测试（tests/browser.test.mjs）
 npm run test:ui-style  # 工作台视觉回归（Playwright）
 npm run test:e2e       # 确定性发布消费链：真实执行安装脚本 + 初始化工程 run（tests/e2e/）
 npm run test:all       # unit + browser + ui-style
+npm run test:mutation  # 有界变异验证（50 个变异体；CI 用 --shard i/3 分 3 片并行）
 npm run lint           # ESLint 静态检查（只查缺陷类规则，不查格式；CI 与 check 的第一道）
 npm run check          # npm run lint && build && test:unit && test:browser
 npm run check:all      # check + ui-style + e2e + 行尾审计
