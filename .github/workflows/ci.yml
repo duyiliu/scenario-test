@@ -83,6 +83,19 @@ jobs:
           path: release/
           retention-days: 7
 
+  audit:
+    name: npm audit
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      # 依赖安全门禁：high 及以上直接失败；低危交给依赖升级节奏处理，避免噪音。
+      - run: npm audit --audit-level=high
+
   browser:
     name: browser (playwright)
     runs-on: ubuntu-24.04
@@ -107,7 +120,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-latest]
+        # macOS 走同一套 bash 安装脚本（install.sh 已声明 Linux/macOS 支持）
+        os: [ubuntu-24.04, windows-latest, macos-latest]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
