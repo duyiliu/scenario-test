@@ -69,7 +69,7 @@ curl -fsSL https://raw.githubusercontent.com/duyiliu/scenario-test/v0.16.0/scrip
 | 首次使用：安装全局 AI Skill | [安装全局 AI Skill](#安装全局-ai-skill) |
 | 首次接入业务项目 | [快速接入](#快速接入) |
 | 运行、导入或检查场景 | [常用操作](#常用操作) |
-| 同一工作台运行前端 E2E | [可选浏览器 E2E](#可选浏览器-e2e主分支新增) |
+| 同一工作台运行前端 E2E | [可选浏览器 E2E](#可选浏览器-e2e) |
 | 升级已有项目 | [升级](#升级) |
 | 开发和发布本工具 | [维护者](#维护者) |
 
@@ -104,17 +104,17 @@ node "<运行时目录>/scenario-test-cli.cjs" capabilities
 
 预期结果：在终端打印当前运行时的 DSL 能力清单（断言操作符、提取、步骤字段等），追加 `--json` 可输出机器可读 JSON，供 AI 生成场景时核对契约版本。
 
-## 结果留档与耗时提取（主分支新增）
+## 结果留档与耗时提取
 
 `run --all --report reports/result.html --junit reports/result.xml --json` 可同时导出离线 HTML、JUnit 与 JSON。HTML 仅保留运行证据，不嵌入源码；已识别敏感变量值沿用 CLI 脱敏，长证据截断。
 
 `extract: [{ name: "elapsed", target: "duration", required: true }]` 提取单次请求毫秒耗时；直接检查阈值仍可使用 `{ target: "duration", lte: 800 }`。单次耗时不代表 p99，统计分位需要多样本测量。
 
-## 可选浏览器 E2E（主分支新增）
+## 可选浏览器 E2E
 
 HTTP 场景和前端 E2E 共用本地 Node 服务与工作台入口，分别使用 HTTP 引擎和 Playwright 执行。默认 HTTP 接入仍免 npm；仅启用 E2E 后，在独立的 `scenario-test/e2e/` 内安装浏览器测试依赖。
 
-以下命令要求使用包含本功能的本地构建或后续发布版；上方固定的 `v0.16.0` Tag 尚不包含这些新增能力。
+以下命令在 `v0.16.0` 及之后的发布版中可用。
 CLI 路径以安装方运行时为准（用户级 `~/.scenario-test/runtime/<版本>/`，v23 起项目内不再有运行时副本）。
 
 ```powershell
