@@ -80,6 +80,21 @@ test("config/scenario 关键字段含 manual；CLI 命令与参数含 capabiliti
     assert.equal(contract.cli.options.config.kind, "value");
     assert.equal(contract.cli.options.clean?.kind, "flag", "init 应提供 --clean 清理旧副本");
     assert.equal(contract.cli.options["library-url"], undefined, "--library-url 已随运行时去项目化移除");
+    // 子命令专属帮助：说明/示例与选项归属均来自 contract，供 cli.js 过滤渲染
+    for (const command of contract.cli.commands) {
+        const help = contract.cli.commandHelp[command];
+        assert.ok(help, `CLI 命令 ${command} 缺少 commandHelp`);
+        assert.equal(typeof help.summary, "string");
+        assert.ok(help.summary.length > 0, `CLI 命令 ${command} 缺少说明`);
+        assert.ok(help.usage.length > 0, `CLI 命令 ${command} 缺少用法示例`);
+        assert.ok(help.examples.length > 0, `CLI 命令 ${command} 缺少示例`);
+    }
+    for (const [name, spec] of Object.entries(contract.cli.options)) {
+        assert.ok(Array.isArray(spec.commands) && spec.commands.length > 0, `CLI 选项 --${name} 缺少命令归属`);
+        for (const command of spec.commands) {
+            assert.ok(contract.cli.commands.includes(command), `CLI 选项 --${name} 归属未知命令 ${command}`);
+        }
+    }
 });
 
 test("contract.engines 与 package.json engines 一致", () => {
