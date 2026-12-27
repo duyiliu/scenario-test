@@ -123,10 +123,14 @@ function parseOptionValue(raw, spec, option) {
 }
 
 function parseArgs(argv) {
-    const args = { command: "run", all: false, config: "", scenario: "", env: "", baseUrl: "", authorization: "", vars: {}, port: null, portExplicit: false, concurrency: 1, workers: 2, workersExplicit: false, sameScenario: false, sharedRequestKey: false, project: "", dir: "", force: false, noInput: false, allowExternalPlugins: false, failOnSkip: false, json: false, help: false, tags: [], bail: false, cookieJar: false, dataFile: "", junit: "", report: "", proxyTimeout: undefined, insecure: false, open: false, reassign: false, positionals: [], har: "", curl: "", output: "", host: "", maxEntries: DEFAULT_MAX_IMPORT_ENTRIES };
+    const args = { command: "run", commandExplicit: false, all: false, config: "", scenario: "", env: "", baseUrl: "", authorization: "", vars: {}, port: null, portExplicit: false, concurrency: 1, workers: 2, workersExplicit: false, sameScenario: false, sharedRequestKey: false, project: "", dir: "", force: false, noInput: false, allowExternalPlugins: false, failOnSkip: false, json: false, help: false, tags: [], bail: false, cookieJar: false, dataFile: "", junit: "", report: "", proxyTimeout: undefined, insecure: false, open: false, reassign: false, positionals: [], har: "", curl: "", output: "", host: "", maxEntries: DEFAULT_MAX_IMPORT_ENTRIES };
     let start = 0;
     // 命令名单来自 contract.cli.commands
-    if (contract.cli.commands.includes(argv[0])) { args.command = argv[0]; start = 1; }
+    if (contract.cli.commands.includes(argv[0])) {
+        args.command = argv[0];
+        args.commandExplicit = true;
+        start = 1;
+    }
     let deprecatedAuthUsed = false;
     for (let index = start; index < argv.length; index += 1) {
         const item = argv[index];
@@ -258,16 +262,25 @@ function parseGlobalsEnv() {
     });
 }
 
-function printHelp() {
-    const optionEntries = Object.entries(contract.cli.options).map(([name, spec]) => {
-        const optionNames = [`--${name}`, ...(spec.aliases || []).map((alias) => `--${alias}`)].join(", ");
-        const valueName = spec.kind === "value" ? ` <${spec.parse === "number" ? "number" : "value"}>` : "";
-        return { label: `${optionNames}${valueName}`, description: spec.description };
-    });
-    const labelWidth = Math.max(...optionEntries.map((item) => item.label.length));
-    const optionHelp = optionEntries
+function optionEntries(command) {
+    return Object.entries(contract.cli.options)
+        .filter(([, spec]) => !command || (spec.commands || []).includes(command))
+        .map(([name, spec]) => {
+            const optionNames = [`--${name}`, ...(spec.aliases || []).map((alias) => `--${alias}`)].join(", ");
+            const valueName = spec.kind === "value" ? ` <${spec.parse === "number" ? "number" : "value"}>` : "";
+            return { label: `${optionNames}${valueName}`, description: spec.description };
+        });
+}
+
+function renderOptionHelp(entries) {
+    const labelWidth = Math.max(...entries.map((item) => item.label.length));
+    return entries
         .map((item) => `  ${item.label.padEnd(labelWidth)}  ${item.description}`)
         .join("\n");
+}
+
+function printHelp() {
+    const optionHelp = renderOptionHelp(optionEntries());
     const commandList = contract.cli.commands.map((command) => `  ${command}`).join("\n");
 
     console.log(`scenario-test ${VERSION}
@@ -340,6 +353,35 @@ ${optionHelp}
   # 项目登记：查看已登记项目、固定当前项目端口
   node scenario-test-cli.cjs projects list
   node scenario-test-cli.cjs projects set-port 4301`);
+}
+
+function printCommandHelp(command) {
+    const help = contract.cli.commandHelp[command];
+    const optionHelp = renderOptionHelp([
+        ...optionEntries(command),
+        { label: "--help, -h", description: "显示该命令的帮助" }
+    ]);
+    const lines = [
+        `scenario-test ${VERSION}`,
+        "",
+        `命令: ${command}`,
+        `  ${help.summary}`,
+        "",
+        "用法:",
+        ...help.usage.map((line) => `  ${line}`)
+    ];
+    if (help.subcommands?.length) {
+        lines.push("", "子命令:");
+        for (const item of help.subcommands) lines.push(`  ${item.name.padEnd(28)}${item.description}`);
+    }
+    lines.push("", "选项:", optionHelp, "", "示例:");
+    for (const example of help.examples) lines.push(`  ${example}`);
+    if (help.notes?.length) {
+        lines.push("", "说明:");
+        for (const note of help.notes) lines.push(`  ${note}`);
+    }
+    lines.push("", "提示:", "  运行 node scenario-test-cli.cjs --help 查看全部命令与全局选项。");
+    console.log(lines.join("\n"));
 }
 
 function writeProjectFile(projectRoot, relativePath, content, force) {
@@ -1632,7 +1674,11 @@ function doctorCommand(args) {
 
 async function main() {
     const args = parseArgs(process.argv.slice(2));
-    if (args.help) { printHelp(); return; }
+    if (args.help) {
+        if (args.commandExplicit) printCommandHelp(args.command);
+        else printHelp();
+        return;
+    }
     if (args.command === "init") await initCommand(args);
     else if (args.command === "serve") await serveCommand(args);
     else if (args.command === "capabilities") capabilitiesCommand(args);

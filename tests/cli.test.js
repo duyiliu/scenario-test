@@ -696,6 +696,34 @@ test("CLI --help 选项清单从 contract 投射：每个契约选项均出现�
     assert.doesNotMatch(result.stdout, /--verbose/);
 });
 
+test("CLI 子命令 --help 输出命令专属帮助，且不等于全局帮助", async () => {
+    const globalHelp = await runCli(["--help"]);
+    assert.equal(globalHelp.code, 0);
+    const expected = {
+        run: ["--scenario", "--all"],
+        serve: ["--port", "--proxy-timeout"],
+        init: ["--project", "--dir"],
+        capabilities: ["--json"],
+        doctor: ["--config"],
+        import: ["--har", "--curl"],
+        projects: ["projects set-port", "--config"]
+    };
+    for (const [command, keywords] of Object.entries(expected)) {
+        const result = await runCli([command, "--help"]);
+        assert.equal(result.code, 0, `${command} --help 应正常退出：${result.stderr}`);
+        assert.match(result.stdout, new RegExp(`scenario-test-cli\\.cjs ${command}`), `${command} 帮助应包含命令用法`);
+        for (const keyword of keywords) {
+            assert.ok(result.stdout.includes(keyword), `${command} 帮助应包含 ${keyword}`);
+        }
+        assert.notEqual(result.stdout, globalHelp.stdout, `${command} 帮助不应复用全局帮助`);
+    }
+    // 过滤确已生效：run 不列 serve 专属选项，serve 不列 run 专属选项
+    const runHelp = await runCli(["run", "--help"]);
+    assert.doesNotMatch(runHelp.stdout, /--proxy-timeout/);
+    const serveHelp = await runCli(["serve", "--help"]);
+    assert.doesNotMatch(serveHelp.stdout, /--scenario/);
+});
+
 test("CLI 未知参数给拼写建议，无近似候选时只提示 --help", async () => {
     // 近距拼写错误：给出唯一候选建议
     const suggestion = await runCli(["--confg", "x"]);
@@ -1026,7 +1054,9 @@ test("CLI --config 缺值拒绝 -h/--help 占位，单独 -h 正常输出帮助"
     assert.match(dashH.stdout, /Commands:/);
     const runH = spawnSync(process.execPath, [cliSrc, "run", "-h"], { encoding: "utf8" });
     assert.equal(runH.status, 0);
-    assert.match(runH.stdout, /Commands:/);
+    assert.match(runH.stdout, /用法:/);
+    assert.match(runH.stdout, /--scenario/);
+    assert.notEqual(runH.stdout, dashH.stdout, "子命令帮助不应复用全局帮助");
 });
 
 test("CLI run --json：stdout 纯净可解析，单场景输出 report、多场景聚合，进度行改走 stderr", async () => {

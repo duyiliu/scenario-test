@@ -17,7 +17,8 @@ import { VERSION } from "./version.generated.js";
 //       init 移除 --library-url、新增 --clean 清理旧副本
 // v24：contains 操作符（includes 同口径别名）与 jsonSchema 结构化深校验（shape 完整版）
 // v25：同一场景并发执行（--workers/--same-scenario），支持启动屏障、worker 变量与共享请求键
-export const CONTRACT_VERSION = 25;
+// v26：CLI 子命令各自拥有帮助——命令说明/示例与选项归属进入 contract，--help 按命令过滤选项
+export const CONTRACT_VERSION = 26;
 
 // retryUntil 允许的键：字段定义与 scenario.retryUntilKeys 共用同一冻结数组，
 // 避免两份名单只改一处（v18 起消除重复列表）
@@ -255,63 +256,176 @@ export const contract = Object.freeze({
 
     cli: Object.freeze({
         commands: Object.freeze(["run", "serve", "init", "capabilities", "doctor", "import", "projects"]),
+        // 各子命令的专属帮助文案；选项归属由 options[*].commands 声明，
+        // 帮助渲染只过滤 contract，不维护第二份选项名单。
+        commandHelp: Object.freeze({
+            run: Object.freeze({
+                summary: "执行场景；不写子命令时默认进入 run。",
+                usage: Object.freeze([
+                    "node scenario-test-cli.cjs [run] [options]",
+                    "node scenario-test-cli.cjs run <场景 id/name/url> [options]"
+                ]),
+                examples: Object.freeze([
+                    "node scenario-test-cli.cjs run --config ./scenario-test/scenario.config.js --env local --scenario health-check",
+                    "node scenario-test-cli.cjs run --all --report reports/result.html --junit reports/result.xml --json"
+                ]),
+                notes: Object.freeze([
+                    "默认未指定 --all/--scenario 时仅执行清单第一个场景。",
+                    "--all 执行配置中的全部自动场景；manual:true 场景须通过 --scenario 显式选择。"
+                ])
+            }),
+            serve: Object.freeze({
+                summary: "启动浏览器工作台与同源接口代理。",
+                usage: Object.freeze([
+                    "node scenario-test-cli.cjs serve [options]"
+                ]),
+                examples: Object.freeze([
+                    "node scenario-test-cli.cjs serve --config ./scenario-test/scenario.config.js --env local --open",
+                    "node scenario-test-cli.cjs serve --port 4301 --proxy-timeout 120000"
+                ]),
+                notes: Object.freeze([
+                    "端口缺省复用项目登记；显式 --port 会更新登记。",
+                    "浏览器请求先到工作台地址，再由同源代理转发到目标环境。"
+                ])
+            }),
+            init: Object.freeze({
+                summary: "在业务项目中初始化场景测试目录、配置与 AI 规则。",
+                usage: Object.freeze([
+                    "node scenario-test-cli.cjs init [options]"
+                ]),
+                examples: Object.freeze([
+                    "node scenario-test-cli.cjs init --project . --dir scenario-test --no-input",
+                    "node scenario-test-cli.cjs init --project . --dir scenario-test --e2e --no-input"
+                ]),
+                notes: Object.freeze([
+                    "目标目录已存在时，交互模式可选择覆盖、保留或取消；非交互模式默认保留现有配置与场景。"
+                ])
+            }),
+            capabilities: Object.freeze({
+                summary: "输出当前运行时的 DSL 能力清单。",
+                usage: Object.freeze([
+                    "node scenario-test-cli.cjs capabilities [options]"
+                ]),
+                examples: Object.freeze([
+                    "node scenario-test-cli.cjs capabilities",
+                    "node scenario-test-cli.cjs capabilities --json"
+                ]),
+                notes: Object.freeze([
+                    "--json 输出机器可读 JSON，内容与 dist/scenario-test-capabilities.json 一致。"
+                ])
+            }),
+            doctor: Object.freeze({
+                summary: "静态体检项目接入：Node 版本、配置/场景加载、DSL 校验与 AI 规则就绪检查。",
+                usage: Object.freeze([
+                    "node scenario-test-cli.cjs doctor [options]"
+                ]),
+                examples: Object.freeze([
+                    "node scenario-test-cli.cjs doctor --config ./scenario-test/scenario.config.js",
+                    "node scenario-test-cli.cjs doctor --config ./scenario-test/scenario.config.js --json"
+                ]),
+                notes: Object.freeze([
+                    "发现问题时按项列出原因；有 FAIL 时退出码为 1。"
+                ])
+            }),
+            import: Object.freeze({
+                summary: "从 HAR 或 curl 命令生成可重放的场景草稿。",
+                usage: Object.freeze([
+                    "node scenario-test-cli.cjs import --har <文件> [options]",
+                    "node scenario-test-cli.cjs import --curl \"<命令>\" [options]"
+                ]),
+                examples: Object.freeze([
+                    "node scenario-test-cli.cjs import --har session.har --host api.example.com",
+                    "node scenario-test-cli.cjs import --curl \"curl -X GET https://api.example.com/health\" --output scenarios/imported.js"
+                ]),
+                notes: Object.freeze([
+                    "HAR 会过滤静态资源与 OPTIONS 预检；Authorization/Cookie 等敏感头替换为 {{vars.*}} 占位。"
+                ])
+            }),
+            projects: Object.freeze({
+                summary: "查看和管理本机项目登记与工作台端口。",
+                usage: Object.freeze([
+                    "node scenario-test-cli.cjs projects [list] [options]",
+                    "node scenario-test-cli.cjs projects <子命令> [参数] [options]"
+                ]),
+                subcommands: Object.freeze([
+                    Object.freeze({ name: "list", description: "列出登记项目（默认子命令）" }),
+                    Object.freeze({ name: "set-port <端口>", description: "固定当前项目的工作台端口" }),
+                    Object.freeze({ name: "set-default-port <端口>", description: "固定未登记项目的起始分配端口" }),
+                    Object.freeze({ name: "ensure", description: "确保当前项目已登记，可按需分配端口" }),
+                    Object.freeze({ name: "remove", description: "从登记中移除当前项目" })
+                ]),
+                examples: Object.freeze([
+                    "node scenario-test-cli.cjs projects list",
+                    "node scenario-test-cli.cjs projects set-port 4301",
+                    "node scenario-test-cli.cjs projects ensure --port 4302 --reassign"
+                ]),
+                notes: Object.freeze([
+                    "项目登记保存在用户级目录（可用 SCENARIO_TEST_HOME 隔离），不写入项目仓库。"
+                ])
+            })
+        }),
         options: Object.freeze({
-            config: { kind: "value", prop: "config", description: "场景配置文件" },
-            env: { kind: "value", prop: "env", description: "配置中的环境 key" },
-            "base-url": { kind: "value", prop: "baseUrl", description: "临时覆盖 Base URL" },
-            scenario: { kind: "value", prop: "scenario", description: "执行指定场景（可执行 manual:true 场景）" },
+            config: { kind: "value", prop: "config", commands: Object.freeze(["run", "serve", "doctor", "projects"]), description: "场景配置文件" },
+            env: { kind: "value", prop: "env", commands: Object.freeze(["run", "serve"]), description: "配置中的环境 key" },
+            "base-url": { kind: "value", prop: "baseUrl", commands: Object.freeze(["run", "serve"]), description: "临时覆盖 Base URL" },
+            scenario: { kind: "value", prop: "scenario", commands: Object.freeze(["run"]), description: "执行指定场景（可执行 manual:true 场景）" },
             vars: {
                 kind: "value",
                 prop: "vars",
                 parse: "keyValue",
                 repeatable: true,
+                commands: Object.freeze(["run"]),
                 description: "临时注入/覆盖配置变量（key=value，可重复；优先级最高，值支持 {{ }} 模板）"
             },
-            timeout: { kind: "value", prop: "timeout", parse: "number", description: "本次执行全局请求超时（毫秒），覆盖配置 requestTimeoutMs" },
-            "proxy-timeout": { kind: "value", prop: "proxyTimeout", parse: "number", description: "serve 代理上游空闲超时（毫秒，默认 30000，上限 600000）" },
-            insecure: { kind: "flag", prop: "insecure", description: "serve 代理跳过上游 https 证书校验（默认校验；仅内网自签联调环境使用）" },
-            data: { kind: "value", prop: "dataFile", description: "数据驱动执行：JSON/JSONL/CSV 数据集文件，每行变量集执行一次场景" },
-            report: { kind: "value", prop: "report", description: "输出自包含离线 HTML 报告到指定文件" },
-            junit: { kind: "value", prop: "junit", description: "输出 JUnit XML 报告到指定文件" },
+            timeout: { kind: "value", prop: "timeout", parse: "number", commands: Object.freeze(["run"]), description: "本次执行全局请求超时（毫秒），覆盖配置 requestTimeoutMs" },
+            "proxy-timeout": { kind: "value", prop: "proxyTimeout", parse: "number", commands: Object.freeze(["serve"]), description: "serve 代理上游空闲超时（毫秒，默认 30000，上限 600000）" },
+            insecure: { kind: "flag", prop: "insecure", commands: Object.freeze(["serve"]), description: "serve 代理跳过上游 https 证书校验（默认校验；仅内网自签联调环境使用）" },
+            data: { kind: "value", prop: "dataFile", commands: Object.freeze(["run"]), description: "数据驱动执行：JSON/JSONL/CSV 数据集文件，每行变量集执行一次场景" },
+            report: { kind: "value", prop: "report", commands: Object.freeze(["run"]), description: "输出自包含离线 HTML 报告到指定文件" },
+            junit: { kind: "value", prop: "junit", commands: Object.freeze(["run"]), description: "输出 JUnit XML 报告到指定文件" },
             tag: {
                 kind: "value",
                 prop: "tags",
                 repeatable: true,
+                commands: Object.freeze(["run"]),
                 description: "按标签筛选场景（可重复；重复参数之间为 OR，单个参数内逗号分隔为 AND）"
             },
-            bail: { kind: "flag", prop: "bail", description: "任一场景失败后不再启动后续场景（已执行场景跑完）" },
-            "cookie-jar": { kind: "flag", prop: "cookieJar", description: "run 为每个场景启用内存 Cookie Jar（自动携带 Set-Cookie，默认关闭）" },
-            port: { kind: "value", prop: "port", parse: "number", description: "浏览器服务端口；缺省复用项目登记端口，首次自动分配（默认 4300），显式指定会更新登记" },
-            open: { kind: "flag", prop: "open", description: "serve 监听成功后用默认浏览器打开工作台" },
-            reassign: { kind: "flag", prop: "reassign", description: "projects ensure：登记端口被占用时自动顺延到空闲端口并更新登记" },
-            concurrency: { kind: "value", prop: "concurrency", parse: "number", description: "run 多场景并发数，默认 1（串行）；场景内步骤始终保持串行" },
-            workers: { kind: "value", prop: "workers", parse: "number", description: "同一场景并发执行的 worker 数；必须与 --same-scenario 同时使用" },
-            "same-scenario": { kind: "flag", prop: "sameScenario", description: "将选定场景复制为 --workers 个并发实例，worker 通过启动屏障对齐首个请求" },
-            "shared-request-key": { kind: "flag", prop: "sharedRequestKey", description: "同场景并发时启用共享请求键模式，并注入 vars.sharedRequestKey=shared（可在场景中直接引用）" },
-            e2e: { kind: "flag", prop: "e2e", description: "init 可选初始化浏览器 E2E 项目" },
-            project: { kind: "value", prop: "project", description: "init 目标项目根目录" },
-            dir: { kind: "value", prop: "dir", description: "init 场景测试目录名" },
-            "clean": { kind: "flag", prop: "clean", description: "init 清理旧版项目内运行时副本（.scenario-test/ 与 index.html），不触碰配置与场景" },
-            all: { kind: "flag", prop: "all", description: "执行配置中的全部自动场景（默认排除 manual:true）" },
-            force: { kind: "flag", prop: "force", description: "init 覆盖已有文件（目标目录已存在时可交互选择）" },
-            "no-input": { kind: "flag", prop: "noInput", description: "init 非交互：目录已存在时按 keep（保留配置与场景）" },
-            "fail-on-skip": { kind: "flag", prop: "failOnSkip", description: "存在任何 SKIP 步骤时最终退出码为 1" },
-            "allow-external-plugins": { kind: "flag", prop: "allowExternalPlugins", description: "允许加载外部插件（有安全风险）" },
-            json: { kind: "flag", prop: "json", description: "run/capabilities/doctor 输出机器可读 JSON（stdout 纯净，人类可读进度与结论走 stderr）" },
+            bail: { kind: "flag", prop: "bail", commands: Object.freeze(["run"]), description: "任一场景失败后不再启动后续场景（已执行场景跑完）" },
+            "cookie-jar": { kind: "flag", prop: "cookieJar", commands: Object.freeze(["run"]), description: "run 为每个场景启用内存 Cookie Jar（自动携带 Set-Cookie，默认关闭）" },
+            port: { kind: "value", prop: "port", parse: "number", commands: Object.freeze(["serve", "projects"]), description: "浏览器服务端口；缺省复用项目登记端口，首次自动分配（默认 4300），显式指定会更新登记" },
+            open: { kind: "flag", prop: "open", commands: Object.freeze(["serve"]), description: "serve 监听成功后用默认浏览器打开工作台" },
+            reassign: { kind: "flag", prop: "reassign", commands: Object.freeze(["serve", "projects"]), description: "serve 或 projects ensure：登记端口被占用时自动顺延到空闲端口并更新登记" },
+            concurrency: { kind: "value", prop: "concurrency", parse: "number", commands: Object.freeze(["run"]), description: "run 多场景并发数，默认 1（串行）；场景内步骤始终保持串行" },
+            workers: { kind: "value", prop: "workers", parse: "number", commands: Object.freeze(["run"]), description: "同一场景并发执行的 worker 数；必须与 --same-scenario 同时使用" },
+            "same-scenario": { kind: "flag", prop: "sameScenario", commands: Object.freeze(["run"]), description: "将选定场景复制为 --workers 个并发实例，worker 通过启动屏障对齐首个请求" },
+            "shared-request-key": { kind: "flag", prop: "sharedRequestKey", commands: Object.freeze(["run"]), description: "同场景并发时启用共享请求键模式，并注入 vars.sharedRequestKey=shared（可在场景中直接引用）" },
+            e2e: { kind: "flag", prop: "e2e", commands: Object.freeze(["init"]), description: "init 可选初始化浏览器 E2E 项目" },
+            project: { kind: "value", prop: "project", commands: Object.freeze(["init"]), description: "init 目标项目根目录" },
+            dir: { kind: "value", prop: "dir", commands: Object.freeze(["init"]), description: "init 场景测试目录名" },
+            "clean": { kind: "flag", prop: "clean", commands: Object.freeze(["init"]), description: "init 清理旧版项目内运行时副本（.scenario-test/ 与 index.html），不触碰配置与场景" },
+            all: { kind: "flag", prop: "all", commands: Object.freeze(["run"]), description: "执行配置中的全部自动场景（默认排除 manual:true）" },
+            force: { kind: "flag", prop: "force", commands: Object.freeze(["init"]), description: "init 覆盖已有文件（目标目录已存在时可交互选择）" },
+            "no-input": { kind: "flag", prop: "noInput", commands: Object.freeze(["init"]), description: "init 非交互：目录已存在时按 keep（保留配置与场景）" },
+            "fail-on-skip": { kind: "flag", prop: "failOnSkip", commands: Object.freeze(["run"]), description: "存在任何 SKIP 步骤时最终退出码为 1" },
+            "allow-external-plugins": { kind: "flag", prop: "allowExternalPlugins", commands: Object.freeze(["run"]), description: "允许加载外部插件（有安全风险）" },
+            json: { kind: "flag", prop: "json", commands: Object.freeze(["run", "capabilities", "doctor", "projects"]), description: "run/capabilities/doctor/projects 输出机器可读 JSON（stdout 纯净，人类可读进度与结论走 stderr）" },
             token: {
                 kind: "value", prop: "authorization",
                 aliases: ["authorization"],
+                commands: Object.freeze(["run"]),
                 description: "（已弃用）命令行传递授权令牌；推荐 SCENARIO_AUTH 环境变量"
             },
-            har: { kind: "value", prop: "har", description: "import：HAR 文件路径（- 表示从 stdin 读取）" },
-            curl: { kind: "value", prop: "curl", description: "import：curl 命令文本；单请求生成单步骤草稿" },
+            har: { kind: "value", prop: "har", commands: Object.freeze(["import"]), description: "import：HAR 文件路径（- 表示从 stdin 读取）" },
+            curl: { kind: "value", prop: "curl", commands: Object.freeze(["import"]), description: "import：curl 命令文本；单请求生成单步骤草稿" },
             output: {
                 kind: "value", prop: "output", aliases: ["out"],
+                commands: Object.freeze(["import"]),
                 description: "import：输出场景文件（默认 scenarios/imported-<ts>.js）"
             },
-            host: { kind: "value", prop: "host", description: "import：仅导入指定主机（可逗号分隔多个）" },
+            host: { kind: "value", prop: "host", commands: Object.freeze(["import"]), description: "import：仅导入指定主机（可逗号分隔多个）" },
             "max-entries": {
                 kind: "value", prop: "maxEntries", parse: "number",
+                commands: Object.freeze(["import"]),
                 description: "import：最多导入请求数，默认 50（防超大 HAR 生成失控场景）"
             }
         })
