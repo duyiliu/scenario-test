@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { closeServer, createRequestScope, removeDirSafe } from "./fixtures/http-test-utils.mjs";
 
 for (const key of Object.keys(process.env)) {
     if (key.toUpperCase().startsWith("SCENARIO_")) delete process.env[key];
@@ -31,12 +32,13 @@ function runCli(args, extraEnv = {}) {
 
 // 并发创建夹具：首请求成功才落库；相同幂等键只允许一次成功，其余返回 409。
 // 每个请求故意延迟 120ms，把「屏障失效」暴露为串行完成顺序。
-function createFixture(directory, port) {
+function createFixture(directory, target) {
+    const baseUrl = typeof target === "number" ? `http://127.0.0.1:${target}` : target;
     fs.mkdirSync(path.join(directory, "scenarios"), { recursive: true });
     fs.writeFileSync(
         path.join(directory, "scenario.config.js"),
         `ScenarioTest.registerConfig(ScenarioTest.defineConfig({
-            envs: [{ key: "mock", name: "Mock", baseUrl: "http://127.0.0.1:${port}" }],
+            envs: [{ key: "mock", name: "Mock", baseUrl: ${JSON.stringify(baseUrl)} }],
             scenarios: [{ id: "create", name: "Concurrent Create", url: "scenarios/create.js" }]
         }));`,
         "utf8"
@@ -91,7 +93,10 @@ test("#191 同场景并发：屏障对齐首请求、独立 worker 变量、恰�
     let windowSpan = 0;
     let firstWindow = null;
     const requests = [];
+    const scope = createRequestScope();
     const server = http.createServer((request, response) => {
+        const stripped = scope.strip(request.url);
+        if (!stripped) { response.writeHead(404); response.end("out-of-scope"); return; }
         let raw = "";
         request.setEncoding("utf8");
         request.on("data", (chunk) => { raw += chunk; });
@@ -123,7 +128,7 @@ test("#191 同场景并发：屏障对齐首请求、独立 worker 变量、恰�
     await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
     try {
         const port = server.address().port;
-        createFixture(directory, port);
+        createFixture(directory, scope.baseUrl(port));
         const result = await runCli([
             "--config", path.join(directory, "scenario.config.js"),
             "--scenario", "create",
@@ -152,8 +157,8 @@ test("#191 同场景并发：屏障对齐首请求、独立 worker 变量、恰�
         assert.match(result.stderr, /结论：同场景并发通过/);
         assert.doesNotMatch(result.stderr, /结论：执行失败/, "预期冲突不应让结论自相矛盾");
     } finally {
-        server.close();
-        fs.rmSync(directory, { recursive: true, force: true });
+        await closeServer(server);
+        removeDirSafe(directory);
     }
 });
 
@@ -162,7 +167,10 @@ test("#191 共享请求键模式：所有 worker 使用同一 requestKey，最�
     const keys = [];
     const ids = [];
     let stored = 0;
+    const scope = createRequestScope();
     const server = http.createServer((request, response) => {
+        const stripped = scope.strip(request.url);
+        if (!stripped) { response.writeHead(404); response.end("out-of-scope"); return; }
         let raw = "";
         request.setEncoding("utf8");
         request.on("data", (chunk) => { raw += chunk; });
@@ -179,7 +187,7 @@ test("#191 共享请求键模式：所有 worker 使用同一 requestKey，最�
     await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
     try {
         const port = server.address().port;
-        createFixture(directory, port);
+        createFixture(directory, scope.baseUrl(port));
         const result = await runCli([
             "--config", path.join(directory, "scenario.config.js"),
             "--scenario", "create",
@@ -198,8 +206,8 @@ test("#191 共享请求键模式：所有 worker 使用同一 requestKey，最�
         assert.equal(payload.concurrency[0].conflict, 2);
         assert.equal(stored, 1);
     } finally {
-        server.close();
-        fs.rmSync(directory, { recursive: true, force: true });
+        await closeServer(server);
+        removeDirSafe(directory);
     }
 });
 
@@ -316,8 +324,8 @@ test("#191 并发状态流转：多步场景末步竞争，记录数符合预期
         assert.match(result.stderr, /结论：同场景并发通过/);
         assert.doesNotMatch(result.stderr, /结论：执行失败/, "预期冲突不应让结论自相矛盾");
     } finally {
-        server.close();
-        fs.rmSync(directory, { recursive: true, force: true });
+        await closeServer(server);
+        removeDirSafe(directory);
     }
 });
 
@@ -353,8 +361,8 @@ test("#191 失败时输出每个 worker 的请求/响应/断言差异，并以�
         assert.match(result.stderr, /\[W1\] failed/);
         assert.match(result.stderr, /\[W2\] failed/);
     } finally {
-        server.close();
-        fs.rmSync(directory, { recursive: true, force: true });
+        await closeServer(server);
+        removeDirSafe(directory);
     }
 });
 
@@ -388,15 +396,18 @@ ScenarioTest.registerConfig(ScenarioTest.defineConfig({
         assert.notEqual(clash.code, 0);
         assert.match(clash.stderr, /--same-scenario 与 --concurrency 不能同时使用/);
     } finally {
-        server.close();
-        fs.rmSync(directory, { recursive: true, force: true });
+        await closeServer(server);
+        removeDirSafe(directory);
     }
 });
 
 test("#191 --junit/--report 包含每个 worker 的汇总结果", async () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "scenario-test-issue191-report-"));
     let stored = 0;
+    const scope = createRequestScope();
     const server = http.createServer((request, response) => {
+        const stripped = scope.strip(request.url);
+        if (!stripped) { response.writeHead(404); response.end("out-of-scope"); return; }
         let raw = "";
         request.setEncoding("utf8");
         request.on("data", (chunk) => { raw += chunk; });
@@ -411,7 +422,7 @@ test("#191 --junit/--report 包含每个 worker 的汇总结果", async () => {
     await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
     try {
         const port = server.address().port;
-        createFixture(directory, port);
+        createFixture(directory, scope.baseUrl(port));
         const junit = path.join(directory, "out", "junit.xml");
         const html = path.join(directory, "out", "report.html");
         const result = await runCli([
@@ -434,8 +445,8 @@ test("#191 --junit/--report 包含每个 worker 的汇总结果", async () => {
         assert.doesNotMatch(page, /create#worker-2 · FAILED/, "预期冲突 worker 不应在 HTML 中显示为场景失败");
         assert.doesNotMatch(xml, /name="create#worker-2"/, "预期冲突 worker 不应在 JUnit 中重复落为失败场景");
     } finally {
-        server.close();
-        fs.rmSync(directory, { recursive: true, force: true });
+        await closeServer(server);
+        removeDirSafe(directory);
     }
 });
 
@@ -445,7 +456,10 @@ test("#191 --data 每行独立竞争：行内屏障统计与报告 ID 不串行"
     // 按键幂等：每个数据行用不同的请求键，因此每行都应各自「1 成功 + 其余冲突」，
     // 若汇总或屏障统计跨行串了，第二行会表现为 0 成功或首请求时间被复用。
     const storedKeys = new Set();
+    const scope = createRequestScope();
     const server = http.createServer((request, response) => {
+        const stripped = scope.strip(request.url);
+        if (!stripped) { response.writeHead(404); response.end("out-of-scope"); return; }
         let raw = "";
         request.setEncoding("utf8");
         request.on("data", (chunk) => { raw += chunk; });
@@ -461,7 +475,7 @@ test("#191 --data 每行独立竞争：行内屏障统计与报告 ID 不串行"
     await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
     try {
         const port = server.address().port;
-        createFixture(directory, port);
+        createFixture(directory, scope.baseUrl(port));
         const dataFile = path.join(directory, "rows.json");
         fs.writeFileSync(dataFile, JSON.stringify([{ tag: "a" }, { tag: "b" }]), "utf8");
         const result = await runCli([
@@ -493,7 +507,7 @@ test("#191 --data 每行独立竞争：行内屏障统计与报告 ID 不串行"
         }
         assert.equal(keys.length, 4);
     } finally {
-        server.close();
-        fs.rmSync(directory, { recursive: true, force: true });
+        await closeServer(server);
+        removeDirSafe(directory);
     }
 });

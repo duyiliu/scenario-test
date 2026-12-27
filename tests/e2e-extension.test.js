@@ -10,19 +10,17 @@ import { createE2eProjectFiles } from '../src/e2e/templates.js';
 import { E2E_REPORTER } from '../src/e2e/reporter-template.js';
 import { createServeServer } from '../src/cli/serve-server.js';
 import { spawnSync } from 'node:child_process';
+import { closeServer, freePort, removeDirSafe } from './fixtures/http-test-utils.mjs';
 
 test('初始化后的 E2E 在同一服务提供首页导航和身份', async t => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'scenario-e2e-serve-'));
     const init = spawnSync(process.execPath, [path.resolve('dist/scenario-test-cli.cjs'), 'init', '--project', root, '--e2e', '--no-input'], { encoding: 'utf8' });
     assert.equal(init.status, 0, init.stderr);
     const workspace = path.join(root, 'scenario-test');
-    const probe = http.createServer();
-    await new Promise(resolve => probe.listen(0, '127.0.0.1', resolve));
-    const port = probe.address().port;
-    await new Promise(resolve => probe.close(resolve));
+    const port = await freePort();
     const server = createServeServer({ workspace, libraryDist: path.resolve('dist'), port, config: { envs: [], baseUrl: '' }, defaultTarget: { key: 'default', envKey: 'default', target: '' }, extensions: [createE2eExtension({ workspace })] });
     await new Promise(resolve => server.listen(port, '127.0.0.1', resolve));
-    t.after(async () => { await server.disposeExtensions(); await new Promise(resolve => server.close(resolve)); });
+    t.after(async () => { await server.disposeExtensions(); await closeServer(server); removeDirSafe(root); });
     const base = `http://127.0.0.1:${port}`;
     assert.match(await (await fetch(base + '/')).text(), /\/e2e\//);
     const status = await (await fetch(base + '/__scenario-test__/status')).json();
@@ -60,7 +58,7 @@ test('扩展拒绝非白名单和并发，停止后产生本轮中断结果', as
     const ext = createE2eExtension({ workspace });
     const server = http.createServer((req, res) => ext.handle(req, res, new URL(req.url, 'http://localhost').pathname));
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-    t.after(async () => { await ext.dispose(); await new Promise(resolve => server.close(resolve)); });
+    t.after(async () => { await ext.dispose(); await closeServer(server); removeDirSafe(workspace); });
     const base = `http://127.0.0.1:${server.address().port}`;
     const post = body => fetch(base + '/e2e/api/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     assert.equal((await post({ spec: '../a.spec.js' })).status, 400);

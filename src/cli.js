@@ -1427,7 +1427,10 @@ async function serveCommand(args) {
         closing = true;
         try { await server.disposeExtensions(); }
         catch (error) { console.error(`扩展清理失败：${error.message}`); }
-        finally { server.close(); }
+        finally {
+            server.closeIdleConnections?.();
+            server.close();
+        }
     };
     process.once("SIGINT", shutdown);
     process.once("SIGTERM", shutdown);

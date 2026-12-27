@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
-import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { freePort, occupyPort, removeDirSafe } from "./fixtures/http-test-utils.mjs";
 import {
     discoverProject,
     ensureProject,
@@ -29,18 +29,10 @@ function makeWorkspace(t, options = {}) {
     const config = path.join(scenarioDir, "scenario.config.js");
     fs.writeFileSync(config, "ScenarioTest.registerConfig(ScenarioTest.defineConfig({ baseUrl: 'http://127.0.0.1:1', scenarios: [] }));\n", "utf8");
     t.after(() => {
-        fs.rmSync(home, { recursive: true, force: true });
-        fs.rmSync(project, { recursive: true, force: true });
+        removeDirSafe(home);
+        removeDirSafe(project);
     });
     return { home, project, scenarioDir, config };
-}
-
-function listenOn(port) {
-    return new Promise((resolve, reject) => {
-        const server = net.createServer();
-        server.once("error", reject);
-        server.listen(port, "127.0.0.1", () => resolve(server));
-    });
 }
 
 test("项目发现：从子目录向上识别默认 scenario-test 目录", (t) => {
@@ -86,19 +78,22 @@ test("ensureProject：首次分配固定端口，再次登记复用同一端口"
 test("ensureProject：显式端口写入登记；reassign 在登记端口被占用时顺延", async (t) => {
     const { home, project } = makeWorkspace(t);
     const discovered = discoverProject(project);
-    const explicit = await ensureProject(discovered, { home, port: 4321 });
-    assert.equal(explicit.entry.port, 4321);
-    assert.equal(explicit.changed, true);
-
-    const occupied = await listenOn(4321);
+    const occupied = await occupyPort(0);
+    const explicitPort = occupied.port;
     try {
+        const startPort = await freePort();
+        setDefaultPort(startPort, home);
+        const explicit = await ensureProject(discovered, { home, port: explicitPort });
+        assert.equal(explicit.entry.port, explicitPort);
+        assert.equal(explicit.changed, true);
+
         const reassigned = await ensureProject(discovered, { home, reassign: true });
-        assert.notEqual(reassigned.entry.port, 4321, "端口被占用时应顺延");
-        assert.ok(reassigned.entry.port >= 4300);
+        assert.notEqual(reassigned.entry.port, explicitPort, "端口被占用时应顺延");
+        assert.ok(reassigned.entry.port >= startPort);
         assert.equal(reassigned.portAvailable, true);
         assert.equal(readRegistry(home).projects[Object.keys(readRegistry(home).projects)[0]].port, reassigned.entry.port);
     } finally {
-        await new Promise((resolve) => occupied.close(resolve));
+        await occupied.release();
     }
 });
 

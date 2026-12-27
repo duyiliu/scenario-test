@@ -6,6 +6,7 @@
 //   - 记录收到的请求（headers/body/cookie），供断言「请求侧真实发生了什么」，
 //     而不是只断言被测库自己的返回值。
 import http from "node:http";
+import { closeServer, createRequestScope } from "../http-test-utils.mjs";
 
 function json(response, status, payload, headers = {}) {
     response.writeHead(status, { "Content-Type": "application/json; charset=utf-8", ...headers });
@@ -41,17 +42,23 @@ export async function startService(options = {}) {
     let inFlight = 0;
     let maxInFlight = 0;
     const state = { hiddenOrderId: options.hiddenOrderId || "order-404" };
+    // 每个测试服务带随机路径命名空间前缀，屏蔽本机第三方端口探测（如 GET /），
+    // 保证 hits / maxInFlight / counters 只反映当前用例的真实请求。
+    const scope = createRequestScope();
 
     const server = http.createServer((request, response) => {
         const chunks = [];
         request.on("data", (chunk) => chunks.push(chunk));
         request.on("end", () => {
+            const stripped = scope.strip(request.url);
+            if (!stripped) {
+                return json(response, 404, { code: "OUT_OF_SCOPE", path: request.url });
+            }
             const rawBody = Buffer.concat(chunks);
-            const url = new URL(request.url, "http://127.0.0.1");
             const hit = {
                 method: request.method,
-                path: url.pathname,
-                query: Object.fromEntries(url.searchParams),
+                path: stripped.pathname,
+                query: Object.fromEntries(stripped.searchParams),
                 headers: request.headers,
                 cookie: request.headers.cookie || "",
                 body: rawBody.length ? rawBody.toString("utf8") : "",
@@ -60,7 +67,8 @@ export async function startService(options = {}) {
             hits.push(hit);
             inFlight += 1;
             maxInFlight = Math.max(maxInFlight, inFlight);
-            const path = url.pathname;
+            const path = stripped.pathname;
+            const searchParams = stripped.searchParams;
             response.on("close", () => { inFlight -= 1; });
             const counter = (key) => {
                 const value = (counters.get(key) || 0) + 1;
@@ -78,7 +86,7 @@ export async function startService(options = {}) {
                 });
             }
             if (path === "/ops/order") {
-                const id = url.searchParams.get("id");
+                const id = searchParams.get("id");
                 if (!id || id === state.hiddenOrderId) {
                     return json(response, 200, { code: "NOT_FOUND", message: `订单 ${id} 不存在` });
                 }
@@ -86,7 +94,7 @@ export async function startService(options = {}) {
                     code: "SUCCESS",
                     data: {
                         id,
-                        amount: Number(url.searchParams.get("amount") || 128.5),
+                        amount: Number(searchParams.get("amount") || 128.5),
                         items: [{ sku: "A-1", qty: 2 }, { sku: "B-2", qty: 1 }],
                         buyer: { name: "测试买家", level: "VIP" }
                     }
@@ -103,7 +111,7 @@ export async function startService(options = {}) {
             }
             if (path === "/status") {
                 // 显式返回任意状态码：用于「无断言时 HTTP 500 不得假绿」等场景
-                const status = Number(url.searchParams.get("code") || 200);
+                const status = Number(searchParams.get("code") || 200);
                 return json(response, status, { code: status >= 400 ? "FAIL" : "SUCCESS" });
             }
             if (path === "/biz") {
@@ -148,7 +156,7 @@ export async function startService(options = {}) {
                 });
             }
             if (path === "/download") {
-                const name = url.searchParams.get("name") || "report.txt";
+                const name = searchParams.get("name") || "report.txt";
                 const payload = Buffer.from(`file:${name}\nline2\n`, "utf8");
                 response.writeHead(200, {
                     "Content-Type": "application/octet-stream",
@@ -159,16 +167,16 @@ export async function startService(options = {}) {
             }
             if (path === "/flaky") {
                 // 前 failures 次返回 500，之后返回 200：重试语义的确定性探针
-                const key = url.searchParams.get("key") || "default";
-                const failures = Number(url.searchParams.get("failures") || 2);
+                const key = searchParams.get("key") || "default";
+                const failures = Number(searchParams.get("failures") || 2);
                 const attempt = counter(`flaky:${key}`);
                 if (attempt <= failures) return json(response, 500, { code: "RETRY", attempt });
                 return json(response, 200, { code: "SUCCESS", attempt });
             }
             if (path === "/flaky-error") {
                 // 前 failures 次直接断开连接（网络错误），之后成功
-                const key = url.searchParams.get("key") || "default";
-                const failures = Number(url.searchParams.get("failures") || 1);
+                const key = searchParams.get("key") || "default";
+                const failures = Number(searchParams.get("failures") || 1);
                 const attempt = counter(`flaky-error:${key}`);
                 if (attempt <= failures) {
                     request.socket.destroy();
@@ -177,7 +185,7 @@ export async function startService(options = {}) {
                 return json(response, 200, { code: "SUCCESS", attempt });
             }
             if (path === "/slow") {
-                const ms = Number(url.searchParams.get("ms") || 200);
+                const ms = Number(searchParams.get("ms") || 200);
                 // 用 response 的 close 而非 request 的 close 清理定时器：请求体读完时
                 // request 流就会 close，那会把响应一起取消掉，导致调用方永久挂起
                 const timer = setTimeout(() => {
@@ -187,14 +195,14 @@ export async function startService(options = {}) {
                 return undefined;
             }
             if (path === "/paged") {
-                const total = Number(url.searchParams.get("total") || 5);
+                const total = Number(searchParams.get("total") || 5);
                 return json(response, 200, {
                     list: Array.from({ length: total }, (_, index) => ({ id: index + 1, name: `item-${index + 1}` })),
                     virtual: Array.from({ length: total }, (_, index) => (index % 2 === 0 ? { id: index + 1 } : { name: `gap-${index}` }))
                 });
             }
             if (path === "/big") {
-                const bytes = Number(url.searchParams.get("bytes") || 1024);
+                const bytes = Number(searchParams.get("bytes") || 1024);
                 response.writeHead(200, { "Content-Type": "text/plain" });
                 return response.end("a".repeat(bytes));
             }
@@ -217,7 +225,8 @@ export async function startService(options = {}) {
 
     return {
         port,
-        baseUrl: `http://127.0.0.1:${port}`,
+        prefix: scope.prefix,
+        baseUrl: scope.baseUrl(port),
         hits,
         get maxInFlight() {
             return maxInFlight;
@@ -230,8 +239,7 @@ export async function startService(options = {}) {
             server.closeIdleConnections?.();
         },
         async close() {
-            server.closeAllConnections?.();
-            await new Promise((resolve) => server.close(resolve));
+            await closeServer(server);
         }
     };
 }

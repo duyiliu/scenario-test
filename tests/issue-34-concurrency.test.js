@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { closeServer, createRequestScope, removeDirSafe } from "./fixtures/http-test-utils.mjs";
 
 // 与其它 CLI 测试一致：隔离宿主 SCENARIO_* 变量，避免改变被测子进程行为
 for (const key of Object.keys(process.env)) {
@@ -105,13 +106,15 @@ test("默认串行、--concurrency 并发执行：报告内容/顺序/退出码�
         concurrent: { active: 0, maxActive: 0, completed: [] }
     };
     let phase = phases.serial;
+    const scope = createRequestScope();
     const server = http.createServer((request, response) => {
+        const stripped = scope.strip(request.url);
+        if (!stripped) { response.writeHead(404); response.end("out-of-scope"); return; }
         const current = phase;
         current.active += 1;
         current.maxActive = Math.max(current.maxActive, current.active);
-        const url = new URL(request.url, "http://127.0.0.1");
-        const id = url.searchParams.get("id") || "unknown";
-        const delay = Number(url.searchParams.get("delay") || 0);
+        const id = stripped.searchParams.get("id") || "unknown";
+        const delay = Number(stripped.searchParams.get("delay") || 0);
         setTimeout(() => {
             current.active -= 1;
             current.completed.push(id);
@@ -127,7 +130,7 @@ test("默认串行、--concurrency 并发执行：报告内容/顺序/退出码�
         const configPath = path.join(directory, "scenario.config.js");
         fs.writeFileSync(
             configPath,
-            fs.readFileSync(configPath, "utf8").replace("__PORT__", String(port)),
+            fs.readFileSync(configPath, "utf8").replace("http://127.0.0.1:__PORT__", scope.baseUrl(port)),
             "utf8"
         );
 
@@ -178,8 +181,8 @@ test("默认串行、--concurrency 并发执行：报告内容/顺序/退出码�
             }
         }
     } finally {
-        server.close();
-        fs.rmSync(directory, { recursive: true, force: true });
+        await closeServer(server);
+        removeDirSafe(directory);
     }
 });
 
@@ -270,9 +273,11 @@ test("并发中某场景钩子拒绝后：在途场景完成收尾、不再调�
     let blockedStarted = false;
     let blockedCompleted = false;
     let rejectCompletedWhileBlocked = false;
+    const scope = createRequestScope();
     const server = http.createServer((request, response) => {
-        const url = new URL(request.url, "http://127.0.0.1");
-        if (url.pathname === "/hold") {
+        const stripped = scope.strip(request.url);
+        if (!stripped) { response.writeHead(404); response.end("out-of-scope"); return; }
+        if (stripped.pathname === "/hold") {
             blockedStarted = true;
             started.push("blocked");
             // 在途慢场景：给拒绝留出足够的“仍在执行”时间窗口
@@ -284,7 +289,7 @@ test("并发中某场景钩子拒绝后：在途场景完成收尾、不再调�
             }, 400);
             return;
         }
-        if (url.pathname === "/reject") {
+        if (stripped.pathname === "/reject") {
             started.push("reject");
             const respond = () => {
                 rejectCompletedWhileBlocked = !blockedCompleted;
@@ -314,7 +319,7 @@ test("并发中某场景钩子拒绝后：在途场景完成收尾、不再调�
             path.join(directory, "scenario.config.js"),
             `ScenarioTest.registerConfig(ScenarioTest.defineConfig({
                 nodePlugins: ["plugins/reject-plugin.js"],
-                envs: [{ key: "mock", name: "Mock", baseUrl: "http://127.0.0.1:${port}" }],
+                envs: [{ key: "mock", name: "Mock", baseUrl: ${JSON.stringify(scope.baseUrl(port))} }],
                 scenarios: [
                     { id: "blocked", name: "Blocked", url: "scenarios/blocked.js" },
                     { id: "reject", name: "Reject", url: "scenarios/reject.js" },
@@ -357,7 +362,7 @@ test("并发中某场景钩子拒绝后：在途场景完成收尾、不再调�
         assert.deepEqual(started.sort(), ["blocked", "reject"], `只应启动两个已领取的场景，实际: ${started.join(",")}`);
         assert.deepEqual(completed.sort(), ["blocked", "reject"]);
     } finally {
-        server.close();
-        fs.rmSync(directory, { recursive: true, force: true });
+        await closeServer(server);
+        removeDirSafe(directory);
     }
 });

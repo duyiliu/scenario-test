@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { closeServer, createRequestScope, createTempHome, removeDirSafe } from "./fixtures/http-test-utils.mjs";
 
 // 本文件全部 CLI 子进程默认继承 process.env：剥离宿主 SCENARIO_* 变量，
 // 防 SCENARIO_AUTH / SCENARIO_GLOBALS / SCENARIO_NO_BODY_PRINT 等改变被测进程行为；
@@ -16,7 +17,7 @@ for (const key of Object.keys(process.env)) {
     if (key.toUpperCase().startsWith("SCENARIO_")) delete process.env[key];
 }
 // serve 会写用户级项目登记；测试统一隔离，避免污染 ~/.scenario-test/projects.json
-process.env.SCENARIO_TEST_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "scenario-test-cli-home-"));
+process.env.SCENARIO_TEST_HOME = createTempHome("scenario-test-cli-home-");
 
 test("CLI 从公共 JS 配置执行场景", async () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "scenario-test-cli-"));
@@ -274,7 +275,9 @@ test("CLI run 失败步骤输出截断响应体原文（saveResponseAs 提示保
 test("CLI run 重试轮询输出 [RETRY] 进度行（防长时间静默）", async () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "scenario-test-cli-retry-"));
     let calls = 0;
+    const scope = createRequestScope();
     const server = http.createServer((request, response) => {
+        if (!scope.strip(request.url)) { response.writeHead(404); response.end("out-of-scope"); return; }
         calls += 1;
         // 前 2 次未就绪、第 3 次就绪：retryUntil 在第 3 次尝试通过
         const ready = calls >= 3;
@@ -285,7 +288,7 @@ test("CLI run 重试轮询输出 [RETRY] 进度行（防长时间静默）", asy
     try {
         const port = server.address().port;
         fs.mkdirSync(path.join(directory, "scenarios"));
-        fs.writeFileSync(path.join(directory, "scenario.config.js"), `ScenarioTest.registerConfig(ScenarioTest.defineConfig({envs:[{key:"mock",name:"Mock",baseUrl:"http://127.0.0.1:${port}"}],scenarios:[{id:"poll",name:"Poll",url:"scenarios/poll.js"}]}));`, "utf8");
+        fs.writeFileSync(path.join(directory, "scenario.config.js"), `ScenarioTest.registerConfig(ScenarioTest.defineConfig({envs:[{key:"mock",name:"Mock",baseUrl:${JSON.stringify(scope.baseUrl(port))}}],scenarios:[{id:"poll",name:"Poll",url:"scenarios/poll.js"}]}));`, "utf8");
         fs.writeFileSync(path.join(directory, "scenarios/poll.js"), `ScenarioTest.registerScenario("poll",ScenarioTest.defineScenario({name:"Poll",steps:[{name:"轮询任务",path:"job",retryUntil:{maxAttempts:5,intervalMs:120},assertions:[{name:"就绪",path:"ready",equals:true}]}]}));`, "utf8");
         const cli = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../src/cli.js");
         const result = await new Promise((resolve) => {
@@ -302,8 +305,8 @@ test("CLI run 重试轮询输出 [RETRY] 进度行（防长时间静默）", asy
         assert.equal(result.stdout.split("[RETRY]").length - 1, 2, "只有未通过且将重试的尝试才输出进度行");
         assert.match(result.stdout, /\[PASS\] 轮询任务/);
     } finally {
-        server.close();
-        fs.rmSync(directory, { recursive: true, force: true });
+        await closeServer(server);
+        removeDirSafe(directory);
     }
 });
 
@@ -775,8 +778,11 @@ test("CLI run --env 指定未知环境时报错退出，不静默回退", async 
 test("CLI run：环境 baseUrl 为纯空白时回退顶层 baseUrl", async () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "scenario-test-cli-whitespace-base-"));
     const hits = [];
+    const scope = createRequestScope();
     const server = http.createServer((request, response) => {
-        hits.push(request.url);
+        const stripped = scope.strip(request.url);
+        if (!stripped) { response.writeHead(404); response.end("out-of-scope"); return; }
+        hits.push(stripped.url);
         response.writeHead(200, { "Content-Type": "application/json" });
         response.end(JSON.stringify({ status: "UP" }));
     });
@@ -785,23 +791,29 @@ test("CLI run：环境 baseUrl 为纯空白时回退顶层 baseUrl", async () =>
         const port = server.address().port;
         fs.mkdirSync(path.join(directory, "scenarios"), { recursive: true });
         fs.writeFileSync(path.join(directory, "scenario.config.js"),
-            `ScenarioTest.registerConfig(ScenarioTest.defineConfig({baseUrl:"http://127.0.0.1:${port}",envs:[{key:"mock",name:"Mock",baseUrl:"   "}],scenarios:[{id:"health",name:"Health",url:"scenarios/health.js"}]}));`, "utf8");
+            `ScenarioTest.registerConfig(ScenarioTest.defineConfig({baseUrl:${JSON.stringify(scope.baseUrl(port))},envs:[{key:"mock",name:"Mock",baseUrl:"   "}],scenarios:[{id:"health",name:"Health",url:"scenarios/health.js"}]}));`, "utf8");
         fs.writeFileSync(path.join(directory, "scenarios/health.js"),
             `ScenarioTest.registerScenario("health",ScenarioTest.defineScenario({name:"Health",steps:[{name:"h",path:"health",status:200}]}));`, "utf8");
         const result = await runCli(["--config", path.join(directory, "scenario.config.js"), "--all"]);
         assert.equal(result.code, 0, result.stderr);
         assert.deepEqual(hits, ["/health"], "空白环境 baseUrl 不应遮蔽顶层回退地址");
     } finally {
-        server.close();
-        fs.rmSync(directory, { recursive: true, force: true });
+        await closeServer(server);
+        removeDirSafe(directory);
     }
 });
 
 test("CLI run --base-url 临时覆盖环境地址且 SCENARIO_AUTH 注入 Authorization", async () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "scenario-test-cli-base-"));
     const hits = [];
-    const serverA = http.createServer((_req, res) => { hits.push("A"); res.end("{}"); });
+    const scopeA = createRequestScope();
+    const scopeB = createRequestScope();
+    const serverA = http.createServer((req, res) => {
+        if (!scopeA.strip(req.url)) { res.writeHead(404); res.end("out-of-scope"); return; }
+        hits.push("A"); res.end("{}");
+    });
     const serverB = http.createServer((req, res) => {
+        if (!scopeB.strip(req.url)) { res.writeHead(404); res.end("out-of-scope"); return; }
         hits.push({ target: "B", auth: req.headers.authorization });
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ status: "UP" }));
@@ -814,19 +826,19 @@ test("CLI run --base-url 临时覆盖环境地址且 SCENARIO_AUTH 注入 Author
         const portB = serverB.address().port;
         fs.mkdirSync(path.join(directory, "scenarios"), { recursive: true });
         fs.writeFileSync(path.join(directory, "scenario.config.js"),
-            `ScenarioTest.registerConfig(ScenarioTest.defineConfig({envs:[{key:"mock",name:"Mock",baseUrl:"http://127.0.0.1:${serverA.address().port}"}],scenarios:[{id:"health",name:"Health",url:"scenarios/health.js"}]}));`, "utf8");
+            `ScenarioTest.registerConfig(ScenarioTest.defineConfig({envs:[{key:"mock",name:"Mock",baseUrl:${JSON.stringify(scopeA.baseUrl(serverA.address().port))}}],scenarios:[{id:"health",name:"Health",url:"scenarios/health.js"}]}));`, "utf8");
         fs.writeFileSync(path.join(directory, "scenarios/health.js"),
             `ScenarioTest.registerScenario("health",ScenarioTest.defineScenario({name:"Health",steps:[{name:"h",path:"health",status:200}]}));`, "utf8");
         const result = await runCli(
-            ["--config", path.join(directory, "scenario.config.js"), "--all", "--base-url", `http://127.0.0.1:${portB}`],
+            ["--config", path.join(directory, "scenario.config.js"), "--all", "--base-url", scopeB.baseUrl(portB)],
             { SCENARIO_AUTH: "Bearer cli-injected" }
         );
         assert.equal(result.code, 0, result.stderr);
         assert.deepEqual(hits, [{ target: "B", auth: "Bearer cli-injected" }], "应只命中覆盖后的 B 服务且带注入的 Authorization");
     } finally {
-        serverA.close();
-        serverB.close();
-        fs.rmSync(directory, { recursive: true, force: true });
+        await closeServer(serverA);
+        await closeServer(serverB);
+        removeDirSafe(directory);
     }
 });
 
@@ -1108,7 +1120,9 @@ test("CLI run --json：stdout 纯净可解析，单场景输出 report、多场�
 test("CLI run --json：上传超限保留结构化 uploadTooLarge 且退出码非零", async () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "scenario-test-cli-upload-"));
     let hits = 0;
-    const server = http.createServer((_request, response) => {
+    const scope = createRequestScope();
+    const server = http.createServer((request, response) => {
+        if (!scope.strip(request.url)) { response.writeHead(404); response.end("out-of-scope"); return; }
         hits += 1;
         response.writeHead(200, { "Content-Type": "application/json" });
         response.end("{}");
@@ -1120,7 +1134,7 @@ test("CLI run --json：上传超限保留结构化 uploadTooLarge 且退出码�
         fs.mkdirSync(path.join(directory, "scenarios"));
         fs.writeFileSync(path.join(directory, "upload.bin"), upload);
         fs.writeFileSync(path.join(directory, "scenario.config.js"),
-            `ScenarioTest.registerConfig(ScenarioTest.defineConfig({envs:[{key:"mock",name:"Mock",baseUrl:"http://127.0.0.1:${port}"}],maxUploadBytes:5,scenarios:[{id:"upload",name:"Upload",url:"scenarios/upload.js"}]}));`, "utf8");
+            `ScenarioTest.registerConfig(ScenarioTest.defineConfig({envs:[{key:"mock",name:"Mock",baseUrl:${JSON.stringify(scope.baseUrl(port))}}],maxUploadBytes:5,scenarios:[{id:"upload",name:"Upload",url:"scenarios/upload.js"}]}));`, "utf8");
         fs.writeFileSync(path.join(directory, "scenarios/upload.js"),
             `ScenarioTest.registerScenario("upload",ScenarioTest.defineScenario({name:"Upload",steps:[{name:"上传",method:"POST",path:"upload",request:{fileUpload:{filePath:"upload.bin",fieldName:"file"}}}]}));`, "utf8");
         const result = await runCli(["--config", path.join(directory, "scenario.config.js"), "--scenario", "upload", "--json"]);
@@ -1135,7 +1149,7 @@ test("CLI run --json：上传超限保留结构化 uploadTooLarge 且退出码�
         assert.match(result.stderr, /\[FAIL\] 上传/);
         assert.equal(hits, 0, "超限应在发起上传前被拒绝");
     } finally {
-        server.close();
-        fs.rmSync(directory, { recursive: true, force: true });
+        await closeServer(server);
+        removeDirSafe(directory);
     }
 });

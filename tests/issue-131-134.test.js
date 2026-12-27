@@ -1,4 +1,5 @@
 import test from "node:test";
+import { closeServer, removeDirSafe } from "./fixtures/http-test-utils.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -134,8 +135,8 @@ test("#133 CLI 成功+失败同时导出 JSON/JUnit/HTML，失败退出码及脱
         assert.ok(!output.stdout.includes(secret));
         assert.match(fs.readFileSync(path.join(dir, 'out.xml'), 'utf8'), /<failure/);
     } finally {
-        await new Promise(resolve => server.close(resolve));
-        fs.rmSync(dir, { recursive: true, force: true });
+        await closeServer(server);
+        removeDirSafe(dir);
     }
 });
 

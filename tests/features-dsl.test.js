@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import http from "node:http";
 import test from "node:test";
+import { closeServer, createRequestScope } from "./fixtures/http-test-utils.mjs";
 import {
     applyGeneratedVar,
     createEngine,
@@ -274,15 +275,18 @@ test("#12 applyGeneratedVar 直接注入 now（不依赖全局 Date.now）", () 
 // ==================== #65 Cookie Jar ====================
 test("#65 --cookie-jar：Set-Cookie 自动携带、显式同名覆盖、Max-Age=0 清除", async () => {
     const seen = [];
+    const scope = createRequestScope();
     const server = http.createServer((request, response) => {
-        seen.push({ url: request.url, cookie: request.headers.cookie || "" });
-        if (request.url === "/login") {
+        const stripped = scope.strip(request.url);
+        if (!stripped) { response.writeHead(404); response.end("out-of-scope"); return; }
+        seen.push({ url: stripped.url, cookie: request.headers.cookie || "" });
+        if (stripped.pathname === "/login") {
             response.writeHead(200, {
                 "Content-Type": "application/json",
                 "Set-Cookie": ["sid=abc123456; Path=/; HttpOnly", "theme=dark; Path=/"]
             });
             response.end(JSON.stringify({ ok: true }));
-        } else if (request.url === "/logout") {
+        } else if (stripped.pathname === "/logout") {
             response.writeHead(200, { "Content-Type": "application/json", "Set-Cookie": "sid=; Path=/; Max-Age=0" });
             response.end("{}");
         } else {
@@ -291,7 +295,7 @@ test("#65 --cookie-jar：Set-Cookie 自动携带、显式同名覆盖、Max-Age=
         }
     });
     await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const baseUrl = `http://127.0.0.1:${server.address().port}`;
+    const baseUrl = scope.baseUrl(server.address().port);
     try {
         const engine = createEngine({ baseUrl, cookieJar: true });
         const report = await engine.runScenario(defineScenario({
@@ -319,7 +323,7 @@ test("#65 --cookie-jar：Set-Cookie 自动携带、显式同名覆盖、Max-Age=
         }));
         assert.equal(seen[1].cookie, "");
     } finally {
-        await new Promise((resolve) => server.close(resolve));
+        await closeServer(server);
     }
 });
 

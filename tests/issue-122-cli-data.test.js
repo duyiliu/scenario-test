@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
 import test from "node:test";
+import { closeServer, removeDirSafe } from "./fixtures/http-test-utils.mjs";
 import { parseCsv, parseDatasetText } from "../src/utils/data-file.js";
 import { buildJUnitXml } from "../src/utils/junit.js";
 
@@ -54,8 +55,8 @@ test("#122：并发时 shape 明细走场景私有缓冲，不插到其他场景
         const otherBlock = lines.slice(otherStart).join("\n");
         assert.doesNotMatch(otherBlock, /↳/, "shape 明细不得插到其他场景块");
     } finally {
-        await new Promise((resolve) => backend.close(resolve));
-        fs.rmSync(dir, { recursive: true, force: true });
+        await closeServer(backend);
+        removeDirSafe(dir);
     }
 });
 

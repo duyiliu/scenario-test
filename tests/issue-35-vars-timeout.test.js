@@ -7,6 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { buildCapabilities, CONTRACT_VERSION, contract, renderCapabilitiesText } from "../src/index.js";
+import { closeServer } from "./fixtures/http-test-utils.mjs";
 
 // 隔离宿主 SCENARIO_* 变量，避免外部授权/全局参数/响应体开关影响子进程断言
 for (const key of Object.keys(process.env)) {
@@ -35,7 +36,7 @@ async function withServer(handler, run) {
     try {
         return await run(server.address().port);
     } finally {
-        await new Promise((resolve) => server.close(resolve));
+        await closeServer(server);
     }
 }
 

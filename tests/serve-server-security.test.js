@@ -6,6 +6,7 @@ import path from "node:path";
 import { once } from "node:events";
 import { Readable, Writable } from "node:stream";
 import test from "node:test";
+import { closeServer, createRequestScope, freePort } from "./fixtures/http-test-utils.mjs";
 import {
     HOP_BY_HOP_HEADERS,
     buildProxyRequestHeaders,
@@ -75,13 +76,6 @@ function fakeProxyRequest(headers = {}, options = {}) {
 
 function listen(server) {
     return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server.address().port)));
-}
-
-async function freePort() {
-    const server = http.createServer();
-    const port = await listen(server);
-    await new Promise((resolve) => server.close(resolve));
-    return port;
 }
 
 async function startServe(options) {
@@ -375,7 +369,10 @@ test("#33 proxyRequest：无效目标 / 构造异常 / 上游连接失败 / 超�
 
 test("#33 proxyRequest：转发成功时双向剥离头，响应开始后上游断连只销毁连接", async () => {
     const received = [];
+    const scope = createRequestScope();
     const backend = http.createServer((request, response) => {
+        const stripped = scope.strip(request.url);
+        if (!stripped) { response.writeHead(404); response.end("out-of-scope"); return; }
         received.push(request);
         response.writeHead(201, {
             "Content-Type": "text/plain",
@@ -391,7 +388,7 @@ test("#33 proxyRequest：转发成功时双向剥离头，响应开始后上游�
         proxyRequest(
             fakeProxyRequest({ connection: "X-Req-Hop", "x-req-hop": "1", "keep-alive": "timeout=5", "content-type": "text/plain" }),
             response,
-            `http://127.0.0.1:${backendPort}`
+            scope.baseUrl(backendPort)
         );
         await once(response, "finish");
         assert.equal(response.statusCode, 201);
@@ -402,7 +399,7 @@ test("#33 proxyRequest：转发成功时双向剥离头，响应开始后上游�
         assert.equal(received[0].headers["keep-alive"], undefined);
         assert.equal(received[0].headers["content-type"], "text/plain");
     } finally {
-        await new Promise((resolve) => backend.close(resolve));
+        await closeServer(backend);
     }
 
     const aborting = http.createServer((request, response) => {

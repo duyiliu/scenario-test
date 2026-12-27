@@ -7,11 +7,20 @@ import http from "node:http";
 import https from "node:https";
 import { spawn, spawnSync } from "node:child_process";
 import test from "node:test";
+import {
+    closeServer,
+    createRequestScope,
+    createTempHome,
+    freePort,
+    occupyPort,
+    removeDirSafe,
+    stopChild
+} from "./fixtures/http-test-utils.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const cli = path.join(root, "src/cli.js");
 // serve 会写用户级项目登记；测试统一隔离，避免污染 ~/.scenario-test/projects.json
-process.env.SCENARIO_TEST_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "scenario-test-serve-home-"));
+process.env.SCENARIO_TEST_HOME = createTempHome("scenario-test-serve-home-");
 
 // openssl 能力探测：仅用于可选的 https 端到端转发用例
 function hasOpenSsl() {
@@ -25,17 +34,27 @@ function hasOpenSsl() {
 
 function startMockBackend() {
     const received = [];
+    const scope = createRequestScope();
     const server = http.createServer((request, response) => {
-        received.push({ method: request.method, url: request.url, headers: request.headers });
+        const stripped = scope.strip(request.url);
+        if (!stripped) {
+            response.writeHead(404);
+            response.end("out-of-scope");
+            return;
+        }
+        received.push({ method: request.method, url: stripped.url, headers: request.headers });
         let body = "";
         request.on("data", (chunk) => { body += chunk; });
         request.on("end", () => {
             response.writeHead(200, { "Content-Type": "application/json" });
-            response.end(JSON.stringify({ method: request.method, url: request.url, body }));
+            response.end(JSON.stringify({ method: request.method, url: stripped.url, body }));
         });
     });
     return new Promise((resolve) => {
-        server.listen(0, "127.0.0.1", () => resolve({ server, received, port: server.address().port }));
+        server.listen(0, "127.0.0.1", () => {
+            const port = server.address().port;
+            resolve({ server, received, port, baseUrl: scope.baseUrl(port) });
+        });
     });
 }
 
@@ -71,21 +90,13 @@ function waitForOutput(child, pattern) {
     });
 }
 
-async function freePort() {
-    const server = http.createServer();
-    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const port = server.address().port;
-    await new Promise((resolve) => server.close(resolve));
-    return port;
-}
-
 test("serve 同源代理：非静态请求转发到环境 baseUrl，静态文件优先", async () => {
-    const { server: mock, received, port: mockPort } = await startMockBackend();
+    const { server: mock, received, baseUrl: mockBaseUrl } = await startMockBackend();
     const project = fs.mkdtempSync(path.join(os.tmpdir(), "scenario-test-serve-"));
     const dir = path.join(project, "scenario-test");
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, "scenario.config.js"), `ScenarioTest.registerConfig(ScenarioTest.defineConfig({
-        envs: [{ key: "local", name: "本地", baseUrl: "http://127.0.0.1:${mockPort}" }],
+        envs: [{ key: "local", name: "本地", baseUrl: ${JSON.stringify(mockBaseUrl)} }],
         defaultEnvKey: "local",
         scenarios: []
     }));`, "utf8");
@@ -126,20 +137,20 @@ test("serve 同源代理：非静态请求转发到环境 baseUrl，静态文件
         assert.equal(proxiedPayload.url, "/api/orders/42");
         assert.equal(received.length, 2, "未命中静态文件时应代理转发");
     } finally {
-        child.kill();
-        mock.close();
-        fs.rmSync(project, { recursive: true, force: true });
+        await stopChild(child);
+        await closeServer(mock);
+        removeDirSafe(project);
     }
 });
 
 test("serve：环境 baseUrl 为纯空白时回退顶层 baseUrl，doctor 同口径 PASS", async () => {
-    const { server: mock, received, port: mockPort } = await startMockBackend();
+    const { server: mock, received, baseUrl: mockBaseUrl } = await startMockBackend();
     const project = fs.mkdtempSync(path.join(os.tmpdir(), "scenario-test-serve-top-fallback-"));
     const dir = path.join(project, "scenario-test");
     fs.mkdirSync(dir, { recursive: true });
     const configPath = path.join(dir, "scenario.config.js");
     fs.writeFileSync(configPath, `ScenarioTest.registerConfig(ScenarioTest.defineConfig({
-        baseUrl: "http://127.0.0.1:${mockPort}",
+        baseUrl: ${JSON.stringify(mockBaseUrl)},
         envs: [{ key: "local", name: "本地", baseUrl: "   " }],
         defaultEnvKey: "local",
         scenarios: []
@@ -158,15 +169,15 @@ test("serve：环境 baseUrl 为纯空白时回退顶层 baseUrl，doctor 同口
     const child = spawn(process.execPath, [cli, "serve", "--config", configPath, "--port", String(servePort)], { cwd: root, stdio: ["ignore", "pipe", "pipe"] });
     try {
         await waitForOutput(child, "场景测试工作台");
-        await waitForOutput(child, `接口代理: local -> http://127.0.0.1:${mockPort}`);
+        await waitForOutput(child, `接口代理: local -> ${mockBaseUrl}`);
         const response = await fetch(`http://127.0.0.1:${servePort}/api/top-level-fallback`);
         assert.equal(response.status, 200);
         assert.equal(received.length, 1, "代理请求应到达顶层 baseUrl 指定的上游");
         assert.equal(received[0].url, "/api/top-level-fallback");
     } finally {
-        child.kill();
-        mock.close();
-        fs.rmSync(project, { recursive: true, force: true });
+        await stopChild(child);
+        await closeServer(mock);
+        removeDirSafe(project);
     }
 });
 
@@ -174,9 +185,8 @@ test("serve：端口占用时友好退出，不输出未处理异常", async () 
     const project = fs.mkdtempSync(path.join(os.tmpdir(), "scenario-test-serve-port-"));
     const configPath = path.join(project, "scenario.config.js");
     fs.writeFileSync(configPath, `ScenarioTest.registerConfig(ScenarioTest.defineConfig({baseUrl:"http://127.0.0.1:1",scenarios:[]}));`, "utf8");
-    const occupied = http.createServer();
-    await new Promise((resolve) => occupied.listen(0, "127.0.0.1", resolve));
-    const port = occupied.address().port;
+    const occupied = await occupyPort();
+    const port = occupied.port;
     try {
         const result = await new Promise((resolve, reject) => {
             const child = spawn(process.execPath, [cli, "serve", "--config", configPath, "--port", String(port)], { cwd: root, stdio: ["ignore", "pipe", "pipe"] });
@@ -191,8 +201,8 @@ test("serve：端口占用时友好退出，不输出未处理异常", async () 
         assert.doesNotMatch(result.stderr, /请重新启动以获取新的随机端口/);
         assert.doesNotMatch(result.stderr, /Unhandled/);
     } finally {
-        await new Promise((resolve) => occupied.close(resolve));
-        fs.rmSync(project, { recursive: true, force: true });
+        await occupied.release();
+        removeDirSafe(project);
     }
 });
 
@@ -213,8 +223,8 @@ test("serve：代理目标不可达时返回 502", async () => {
         const response = await fetch(`http://127.0.0.1:${servePort}/api/anything`);
         assert.equal(response.status, 502);
     } finally {
-        child.kill();
-        fs.rmSync(project, { recursive: true, force: true });
+        await stopChild(child);
+        removeDirSafe(project);
     }
 });
 
@@ -255,9 +265,9 @@ test("serve 代理响应方向剔除 hop-by-hop 头", async () => {
         const payload = await response.json();
         assert.equal(payload.ok, true);
     } finally {
-        child.kill();
-        mock.close();
-        fs.rmSync(project, { recursive: true, force: true });
+        await stopChild(child);
+        await closeServer(mock);
+        removeDirSafe(project);
     }
 });
 
@@ -290,8 +300,8 @@ test("serve：https 上游不再崩溃，连接失败返回 502 且进程存活"
         const stillAlive = await fetch(`http://127.0.0.1:${servePort}/index.html`);
         assert.equal(stillAlive.status, 200, "代理失败后 serve 应继续提供静态页面");
     } finally {
-        child.kill();
-        fs.rmSync(project, { recursive: true, force: true });
+        await stopChild(child);
+        removeDirSafe(project);
     }
 });
 
@@ -322,8 +332,8 @@ test("serve：无协议 --base-url 不再崩溃，返回 502 且进程存活", a
         await new Promise((resolve) => setTimeout(resolve, 200));
         assert.equal(exited, null, `serve 进程不应退出（实际退出码 ${exited}）`);
     } finally {
-        child.kill();
-        fs.rmSync(project, { recursive: true, force: true });
+        await stopChild(child);
+        removeDirSafe(project);
     }
 });
 
@@ -348,10 +358,13 @@ test("serve：https 上游端到端转发（需 openssl，自签证书容忍）"
         }
 
         const received = [];
+        const tlsScope = createRequestScope();
         const mock = https.createServer({ key: fs.readFileSync(keyFile), cert: fs.readFileSync(certFile) }, (request, response) => {
-            received.push(request.url);
+            const stripped = tlsScope.strip(request.url);
+            if (!stripped) { response.writeHead(404); response.end("out-of-scope"); return; }
+            received.push(stripped.url);
             response.writeHead(200, { "Content-Type": "application/json" });
-            response.end(JSON.stringify({ url: request.url, tls: true }));
+            response.end(JSON.stringify({ url: stripped.url, tls: true }));
         });
         await new Promise((resolve) => mock.listen(0, "127.0.0.1", resolve));
         const mockPort = mock.address().port;
@@ -359,7 +372,7 @@ test("serve：https 上游端到端转发（需 openssl，自签证书容忍）"
         const dir = path.join(project, "scenario-test");
         fs.mkdirSync(dir, { recursive: true });
         fs.writeFileSync(path.join(dir, "scenario.config.js"), `ScenarioTest.registerConfig(ScenarioTest.defineConfig({
-            envs: [{ key: "cloud", name: "云端", baseUrl: "https://127.0.0.1:${mockPort}" }],
+            envs: [{ key: "cloud", name: "云端", baseUrl: ${JSON.stringify(tlsScope.baseUrl(mockPort, "https"))} }],
             defaultEnvKey: "cloud",
             scenarios: []
         }));`, "utf8");
@@ -377,21 +390,21 @@ test("serve：https 上游端到端转发（需 openssl，自签证书容忍）"
             assert.equal(payload.tls, true);
             assert.equal(received.length, 1, "https mock 后端应收到代理请求");
         } finally {
-            child.kill();
-            await new Promise((resolve) => mock.close(resolve));
+            await stopChild(child);
+            await closeServer(mock);
         }
     } finally {
-        fs.rmSync(project, { recursive: true, force: true });
+        removeDirSafe(project);
     }
 });
 test("serve：--env 指定未知环境时报错退出，不静默回退 envs[0]", async () => {
-    const { server: mock, port: mockPort } = await startMockBackend();
+    const { server: mock, baseUrl: mockBaseUrl } = await startMockBackend();
     const project = fs.mkdtempSync(path.join(os.tmpdir(), "scenario-test-serve-env-"));
     const dir = path.join(project, "scenario-test");
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, "scenario.config.js"), `ScenarioTest.registerConfig(ScenarioTest.defineConfig({
         envs: [
-            { key: "local", name: "本地", baseUrl: "http://127.0.0.1:${mockPort}" },
+            { key: "local", name: "本地", baseUrl: ${JSON.stringify(mockBaseUrl)} },
             { key: "prod", name: "生产", baseUrl: "http://127.0.0.1:1" }
         ],
         defaultEnvKey: "local",
@@ -420,8 +433,8 @@ test("serve：--env 指定未知环境时报错退出，不静默回退 envs[0]"
         assert.match(result.stderr, /未找到环境 prod-typo/);
         assert.match(result.stderr, /可用值: local, prod/);
     } finally {
-        mock.close();
-        fs.rmSync(project, { recursive: true, force: true });
+        await closeServer(mock);
+        removeDirSafe(project);
     }
 });
 
@@ -459,14 +472,17 @@ test("serve：Host 头非本机回环时返回 403，阻断 DNS rebinding 读取
         assert.equal(await requestWithHost(`127.0.0.1:${servePort}`), 200);
         assert.equal(await requestWithHost(`localhost:${servePort}`), 200);
     } finally {
-        child.kill();
-        fs.rmSync(project, { recursive: true, force: true });
+        await stopChild(child);
+        removeDirSafe(project);
     }
 });
 
 test("serve 代理双向剔除 Connection 头点名的自定义字段（RFC 7230 §6.1）", async () => {
     let sawRequestHopHeader = "unset";
+    const hopScope = createRequestScope();
     const mock = http.createServer((request, response) => {
+        const stripped = hopScope.strip(request.url);
+        if (!stripped) { response.writeHead(404); response.end("out-of-scope"); return; }
         sawRequestHopHeader = request.headers["x-req-hop"] === undefined ? null : request.headers["x-req-hop"];
         response.writeHead(200, { "Content-Type": "application/json", "Connection": "X-Custom-Hop", "X-Custom-Hop": "leak" });
         response.end("{}");
@@ -478,7 +494,7 @@ test("serve 代理双向剔除 Connection 头点名的自定义字段（RFC 7230
     const dir = path.join(project, "scenario-test");
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, "scenario.config.js"), `ScenarioTest.registerConfig(ScenarioTest.defineConfig({
-        envs: [{ key: "local", name: "本地", baseUrl: "http://127.0.0.1:${mockPort}" }],
+        envs: [{ key: "local", name: "本地", baseUrl: ${JSON.stringify(hopScope.baseUrl(mockPort))} }],
         defaultEnvKey: "local",
         scenarios: []
     }));`, "utf8");
@@ -502,14 +518,14 @@ test("serve 代理双向剔除 Connection 头点名的自定义字段（RFC 7230
         assert.equal(result.hop, null, "响应方向：Connection 点名的字段不应透传给浏览器");
         assert.equal(sawRequestHopHeader, null, "请求方向：Connection 点名的字段不应转发给上游");
     } finally {
-        child.kill();
-        await new Promise((resolve) => mock.close(resolve));
-        fs.rmSync(project, { recursive: true, force: true });
+        await stopChild(child);
+        await closeServer(mock);
+        removeDirSafe(project);
     }
 });
 
 test("serve：--base-url 临时覆盖代理目标并在日志中标注", async () => {
-    const { server: mock, received, port: mockPort } = await startMockBackend();
+    const { server: mock, received, baseUrl: mockBaseUrl } = await startMockBackend();
     const project = fs.mkdtempSync(path.join(os.tmpdir(), "scenario-test-serve-override-"));
     const dir = path.join(project, "scenario-test");
     fs.mkdirSync(dir, { recursive: true });
@@ -520,7 +536,7 @@ test("serve：--base-url 临时覆盖代理目标并在日志中标注", async (
     }));`, "utf8");
 
     const servePort = await freePort();
-    const child = spawn(process.execPath, [cli, "serve", "--config", path.join(dir, "scenario.config.js"), "--base-url", `http://127.0.0.1:${mockPort}`, "--port", String(servePort)], { cwd: root, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(process.execPath, [cli, "serve", "--config", path.join(dir, "scenario.config.js"), "--base-url", mockBaseUrl, "--port", String(servePort)], { cwd: root, stdio: ["ignore", "pipe", "pipe"] });
     try {
         await waitForOutput(child, "--base-url 覆盖");
         // 配置内 baseUrl 指向不可达端口，请求能通说明覆盖生效
@@ -528,9 +544,9 @@ test("serve：--base-url 临时覆盖代理目标并在日志中标注", async (
         assert.equal(response.status, 200);
         assert.equal(received.length, 1, "请求应转发到 --base-url 指定的 mock");
     } finally {
-        child.kill();
-        mock.close();
-        fs.rmSync(project, { recursive: true, force: true });
+        await stopChild(child);
+        await closeServer(mock);
+        removeDirSafe(project);
     }
 });
 
@@ -589,12 +605,12 @@ test("serve：响应已开始后上游中途断连，销毁连接而非二次写
         assert.equal(exited, null, `serve 进程不应退出（实际退出码 ${exited}）`);
         assert.doesNotMatch(stderr, /ERR_HTTP_HEADERS_SENT|Uncaught|uncaughtException/, `serve 不应抛出未捕获异常: ${stderr}`);
         // 进程存活验证：关闭 mock 后同一 serve 仍能继续处理代理请求并降级 502
-        await new Promise((resolve) => mock.close(resolve));
+        await closeServer(mock);
         const stillAlive = await fetch(`http://127.0.0.1:${servePort}/api/anything`);
         assert.equal(stillAlive.status, 502, "连接断开后 serve 应继续可用（mock 已关闭，返回 502）");
     } finally {
-        child.kill();
-        mock.close();
-        fs.rmSync(project, { recursive: true, force: true });
+        await stopChild(child);
+        await closeServer(mock);
+        removeDirSafe(project);
     }
 });
