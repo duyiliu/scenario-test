@@ -124,6 +124,13 @@ function copyWorkspace(repoRoot) {
     } else {
         fs.mkdirSync(path.join(dir, "tests", "fixtures", "comprehensive"), { recursive: true });
     }
+    // 综合测试及其 fixture 也可能导入 fixtures 根目录的共享工具。
+    const fixturesRoot = path.join(repoRoot, "tests", "fixtures");
+    if (fs.existsSync(fixturesRoot)) {
+        for (const entry of fs.readdirSync(fixturesRoot, { withFileTypes: true })) {
+            if (entry.isFile()) fs.copyFileSync(path.join(fixturesRoot, entry.name), path.join(dir, "tests", "fixtures", entry.name));
+        }
+    }
     fs.mkdirSync(path.join(dir, "tests"), { recursive: true });
     for (const name of fs.readdirSync(path.join(repoRoot, "tests"))) {
         if (name.startsWith("comprehensive") && name.endsWith(".test.js")) {

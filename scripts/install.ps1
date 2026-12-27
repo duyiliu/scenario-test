@@ -28,8 +28,8 @@
 .EXAMPLE
     .\install.ps1
     .\install.ps1 -ProjectDir D:\myproject -TargetDir "dev/场景测试"
-    .\install.ps1 -Source "https://nexus.example.com/repository/scenario-test/v0.16.0"
-    irm https://raw.githubusercontent.com/duyiliu/scenario-test/v0.16.0/scripts/install.ps1 | iex
+    .\install.ps1 -Source "https://nexus.example.com/repository/scenario-test/v0.17.0"
+    irm https://raw.githubusercontent.com/duyiliu/scenario-test/v0.17.0/scripts/install.ps1 | iex
 #>
 
 param(
@@ -40,7 +40,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$ScenarioTestVersion = "0.16.0"
+$ScenarioTestVersion = "0.17.0"
 $ArchiveName = "scenario-test-runtime-v$ScenarioTestVersion.tar.gz"
 $DefaultSource = "https://github.com/duyiliu/scenario-test/releases/download/v$ScenarioTestVersion"
 

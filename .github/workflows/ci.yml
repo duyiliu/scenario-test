@@ -8,6 +8,9 @@ on:
     # 工作流一旦不触发，这些检查永远不出现，PR 会永久停在 pending、无法合并。
     # 纯文档改动照样跑完矩阵（几分钟），换取「任何 PR 都能拿到确定的检查结论」。
 
+permissions:
+  contents: read
+
 jobs:
   unit:
     name: unit (${{ matrix.os }}, node ${{ matrix.node }})
@@ -137,7 +140,6 @@ jobs:
     runs-on: ubuntu-24.04
     # 50 个变异体按 3 片并行：每个 shard 独立 runner、独立隔离副本，
     # 不共享 spawnSync 峰值（214 无 swap 的教训只影响单机多实例，不适用于 CI matrix）。
-    if: github.event_name == 'push'
     timeout-minutes: 30
     strategy:
       fail-fast: false

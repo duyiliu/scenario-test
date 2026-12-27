@@ -2,6 +2,9 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-27
+
+- **测试稳定性**：隔离网络和清理生命周期，消除 Windows 并发测试中端口挂死、外部探测污染与资源清理竞态；修复变异测试隔离副本缺少共享 fixture。
 - **CLI 子命令帮助（contract v26）**：`run`、`serve`、`init`、`capabilities`、`doctor`、`import`、`projects` 的 `--help` 现在输出该命令专属的用法、选项与示例；不带子命令的 `--help` 仍保留完整全局帮助。选项的命令归属来自 `contract.cli.options[*].commands`，帮助渲染不维护第二份名单。
 
 ## [0.16.0] - 2026-11-23
