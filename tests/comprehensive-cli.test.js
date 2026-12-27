@@ -6,9 +6,9 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
-import net from "node:net";
 import path from "node:path";
 import test from "node:test";
+import { freePort, occupyPort } from "./fixtures/http-test-utils.mjs";
 import {
     childEnv,
     cliEntry,
@@ -83,26 +83,6 @@ ${output}`));
             }
             await exited;
         }
-    };
-}
-
-async function freePort() {
-    const server = net.createServer();
-    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const port = server.address().port;
-    await new Promise((resolve) => server.close(resolve));
-    return port;
-}
-
-async function occupyPort(port = 0) {
-    const server = net.createServer();
-    await new Promise((resolve, reject) => {
-        server.once("error", reject);
-        server.listen(port, "127.0.0.1", resolve);
-    });
-    return {
-        port: server.address().port,
-        release: () => new Promise((resolve) => server.close(resolve))
     };
 }
 
@@ -783,6 +763,11 @@ test("C11 serve×项目登记：缺省复用固定端口、显式 --port 更新�
         return instance;
     };
     try {
+        // 用独立起始默认端口隔离并发测试（避免多个测试文件并行争抢全局默认 4300）
+        const defaultStartPort = await freePort();
+        const setDefault = await runCli(["projects", "set-default-port", String(defaultStartPort)], { home });
+        assert.equal(setDefault.code, 0, setDefault.stderr);
+
         // 首次启动：从默认端口起分配空闲端口并写入登记。
         // 注意：serve 是长驻进程，复用验证必须「先停上一个再启下一个」，
         // 否则第二个实例会因端口被第一个占用而 EADDRINUSE（那是冲突场景，不是复用）。
@@ -869,6 +854,11 @@ test("C11 projects ensure --reassign：端口被占时顺延空闲端口并更�
         scenarios: [{ id: "a", source: scenarioSource("a", { name: "A", steps: [{ name: "s", path: "/health" }] }) }]
     });
     try {
+        // 隔离起始默认端口，避免并发测试文件同时争抢默认 4300 触发 TOCTOU EADDRINUSE
+        const defaultStartPort = await freePort();
+        const setDefault = await runCli(["projects", "set-default-port", String(defaultStartPort)], { home });
+        assert.equal(setDefault.code, 0, setDefault.stderr);
+
         const ensured = JSON.parse((await runCli(["projects", "ensure", "--config", configPath, "--json"], { home })).stdout);
         assert.equal(ensured.created, true);
         // 占用「登记端口」本身：ensure 分配时它一定是空闲的，随后由本用例占住

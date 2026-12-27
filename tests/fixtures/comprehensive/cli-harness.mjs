@@ -9,6 +9,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { removeDirSafe } from "../http-test-utils.mjs";
 
 export const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 export const cliEntry = path.join(repoRoot, "src/cli.js");
@@ -32,7 +33,7 @@ export function makeTempDir(prefix = "scenario-test-comprehensive-") {
 }
 
 export function removeDir(dir) {
-    fs.rmSync(dir, { recursive: true, force: true });
+    removeDirSafe(dir);
 }
 
 // 写一个自包含项目：config + 若干场景文件。

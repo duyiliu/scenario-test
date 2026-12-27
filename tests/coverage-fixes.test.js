@@ -7,6 +7,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createEngine } from '../src/engine.js';
 import { cliEntry, makeTempDir, removeDir, runCli, scenarioSource, writeProject } from './fixtures/comprehensive/cli-harness.mjs';
+import { closeServer, createRequestScope, freePort, stopChild } from './fixtures/http-test-utils.mjs';
 
 const apiKey = 'fixture-api-13579';
 const password = 'fixture-pass-24680';
@@ -26,19 +27,23 @@ function noSecret(output, secret, where) {
 
 async function setup(t, scenarios) {
     const hits = [];
+    const scope = createRequestScope();
     const service = http.createServer(async (req, res) => {
         const chunks = []; for await (const chunk of req) chunks.push(chunk);
+        const stripped = scope.strip(req.url);
+        if (!stripped) { res.writeHead(404); res.end('out-of-scope'); return; }
         const body = Buffer.concat(chunks).toString();
-        hits.push({ headers: req.headers, body, path: req.url });
-        if (req.url === '/disconnect') { req.socket.destroy(); return; }
+        hits.push({ headers: req.headers, body, path: stripped.url });
+        if (stripped.url === '/disconnect') { req.socket.destroy(); return; }
         res.setHeader('content-type', 'application/json');
-        res.end(JSON.stringify(req.url === '/seed' ? { value: 'fixture-dynamic-49268' } : { echo: `${req.headers['x-api-key']}|${req.headers.authorization}|${body}`, safe: 'visible-control' }));
+        res.end(JSON.stringify(stripped.url === '/seed' ? { value: 'fixture-dynamic-49268' } : { echo: `${req.headers['x-api-key']}|${req.headers.authorization}|${body}`, safe: 'visible-control' }));
     });
     await new Promise(resolve => service.listen(0, '127.0.0.1', resolve));
+    const baseUrl = scope.baseUrl(service.address().port);
     const dir = makeTempDir('coverage-fixes-');
-    t.after(async () => { service.closeAllConnections(); await new Promise(resolve => service.close(resolve)); removeDir(dir); });
-    const { configPath } = writeProject(dir, { envs: [{ key: 'local', name: 'Local', baseUrl: `http://127.0.0.1:${service.address().port}` }], scenarios });
-    return { hits, dir, configPath };
+    t.after(async () => { await closeServer(service); removeDir(dir); });
+    const { configPath } = writeProject(dir, { envs: [{ key: 'local', name: 'Local', baseUrl }], scenarios });
+    return { hits, dir, configPath, baseUrl };
 }
 
 test('首步网络错误重试的错误日志隐藏动态敏感请求值', async t => {
@@ -56,8 +61,7 @@ test('首步网络错误重试的错误日志隐藏动态敏感请求值', async
 
 test('重试上下文仅内部开关提供，默认调用和判定语义保持', async t => {
     const ctx = await setup(t, []);
-    const config = fs.readFileSync(ctx.configPath, 'utf8');
-    const target = /http:\/\/127\.0\.0\.1:\d+/.exec(config)[0];
+    const target = ctx.baseUrl;
     const scenario = { name: '兼容', vars: { plain: special }, steps: [{ name: '重试', method: 'POST', path: '/echo', request: { body: { password: '{{vars.plain}}' } }, retryUntil: { maxAttempts: 2, intervalMs: 100 }, assertions: [{ path: 'safe', equals: 'never' }] }] };
     let defaultCount = 0; const engine = createEngine({ baseUrl: target });
     const ordinary = await engine.runScenario(scenario, { onAttempt: function () { defaultCount = arguments.length; } });
@@ -143,17 +147,16 @@ test('serve --reassign：占用已登记端口后分配新端口、更新登记�
     const ctx = await setup(t, [{ id: 'one', source: scenarioSource('one', scenario) }]);
     const blocker = http.createServer((req, res) => res.end('occupied'));
     await new Promise(resolve => blocker.listen(0, '127.0.0.1', resolve));
-    t.after(() => new Promise(resolve => blocker.close(resolve)));
+    t.after(() => closeServer(blocker));
     const oldPort = blocker.address().port;
+    const defaultStartPort = await freePort();
+    const setDefault = await runCli(['projects', 'set-default-port', String(defaultStartPort)], { home: ctx.dir });
+    assert.equal(setDefault.code, 0, setDefault.stderr);
     const initial = await runCli(['projects', 'ensure', '--config', ctx.configPath, '--port', String(oldPort), '--json'], { home: ctx.dir });
     assert.equal(initial.code, 0, initial.stderr);
     const child = spawn(process.execPath, [cliEntry, 'serve', '--config', ctx.configPath, '--reassign'], { env: { ...process.env, SCENARIO_TEST_HOME: ctx.dir }, stdio: ['ignore', 'pipe', 'pipe'] });
     let output = '';
-    t.after(async () => {
-        if (child.exitCode === null && child.signalCode === null) {
-            const exited = once(child, 'exit'); child.kill(); await exited;
-        }
-    });
+    t.after(() => stopChild(child));
     const port = await new Promise((resolve, reject) => {
         const timer = setTimeout(() => reject(new Error(`serve 启动超时 ${output}`)), 8000);
         const observe = chunk => { output += chunk; const match = /场景测试工作台: http:\/\/127\.0\.0\.1:(\d+)\//.exec(output); if (match) { clearTimeout(timer); resolve(Number(match[1])); } };

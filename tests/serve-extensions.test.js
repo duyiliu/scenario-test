@@ -7,21 +7,9 @@ import http from "node:http";
 import test from "node:test";
 import { createServeServer } from "../src/cli/serve-server.js";
 import { loadServeExtensions, SERVE_EXTENSIONS_DIR } from "../src/cli/serve-extensions.js";
+import { closeServer, freePort, removeDirSafe } from "./fixtures/http-test-utils.mjs";
 
 const distDir = path.join(path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."), "dist");
-
-function listen(server) {
-    return new Promise((resolve) => {
-        server.listen(0, "127.0.0.1", () => resolve(server.address().port));
-    });
-}
-
-async function freePort() {
-    const server = http.createServer();
-    const port = await listen(server);
-    await new Promise((resolve) => server.close(resolve));
-    return port;
-}
 
 function rawRequest(port, requestPath, { method = "GET", headers = {}, body } = {}) {
     return new Promise((resolve, reject) => {
@@ -140,7 +128,7 @@ test("serve 扩展分发：接管命中路由、未命中回落静态、写方�
         const after = await fetch(`http://127.0.0.1:${port}/e2e/api/state`);
         assert.equal(after.status, 200);
     } finally {
-        await new Promise((resolve) => server.close(resolve));
-        fs.rmSync(workspace, { recursive: true, force: true });
+        await closeServer(server);
+        removeDirSafe(workspace);
     }
 });

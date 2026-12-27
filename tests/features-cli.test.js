@@ -6,11 +6,19 @@ import { fileURLToPath } from "node:url";
 import http from "node:http";
 import { spawn } from "node:child_process";
 import test from "node:test";
+import {
+    closeServer,
+    createRequestScope,
+    createTempHome,
+    freePort,
+    removeDirSafe,
+    stopChild
+} from "./fixtures/http-test-utils.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const cli = path.join(root, "src/cli.js");
 // serve 会写用户级项目登记；测试统一隔离，避免污染 ~/.scenario-test/projects.json
-process.env.SCENARIO_TEST_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "scenario-test-features-home-"));
+process.env.SCENARIO_TEST_HOME = createTempHome("scenario-test-features-home-");
 
 function runCli(args, options = {}) {
     return new Promise((resolve, reject) => {
@@ -30,25 +38,27 @@ function runCli(args, options = {}) {
 
 function startBackend(handler) {
     const received = [];
+    const scope = createRequestScope();
     const server = http.createServer((request, response) => {
         let body = "";
         request.on("data", (chunk) => { body += chunk; });
         request.on("end", () => {
-            received.push({ method: request.method, url: request.url, headers: request.headers, body });
-            handler(request, response, received.length);
+            const stripped = scope.strip(request.url);
+            if (!stripped) {
+                response.writeHead(404);
+                response.end("out-of-scope");
+                return;
+            }
+            received.push({ method: request.method, url: stripped.url, headers: request.headers, body });
+            handler({ ...request, url: stripped.url, headers: request.headers }, response, received.length);
         });
     });
     return new Promise((resolve) => {
-        server.listen(0, "127.0.0.1", () => resolve({ server, received, port: server.address().port }));
+        server.listen(0, "127.0.0.1", () => {
+            const port = server.address().port;
+            resolve({ server, received, port, baseUrl: scope.baseUrl(port) });
+        });
     });
-}
-
-async function freePort() {
-    const server = http.createServer();
-    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const port = server.address().port;
-    await new Promise((resolve) => server.close(resolve));
-    return port;
 }
 
 function makeProject(entries, options = {}) {
@@ -95,7 +105,7 @@ test("#90 敏感变量：失败 diff、摘要与 --json 均不出现原始密钥
             }]
         })
     }], {
-        envs: [{ key: "local", name: "本地", baseUrl: `http://127.0.0.1:${backend.port}` }],
+        envs: [{ key: "local", name: "本地", baseUrl: backend.baseUrl }],
         defaultEnvKey: "local",
         vars: { clientSecret: secret }
     });
@@ -113,8 +123,8 @@ test("#90 敏感变量：失败 diff、摘要与 --json 均不出现原始密钥
         assert.match(textRun.stdout, /sk-l\.\.\.7890/);
         assert.match(textRun.stdout, /expected-not-secret/);
     } finally {
-        backend.server.close();
-        fs.rmSync(dir, { recursive: true, force: true });
+        await closeServer(backend.server);
+        removeDirSafe(dir);
     }
 });
 
@@ -127,7 +137,7 @@ test("#71 --bail：首个失败场景后不再执行后续场景，JSON 标注 n
         { id: "a", source: scenarioSource("a", { name: "A", steps: [{ name: "失败", path: "a" }] }) },
         { id: "b", source: scenarioSource("b", { name: "B", steps: [{ name: "成功", path: "b" }] }) }
     ], {
-        envs: [{ key: "local", name: "本地", baseUrl: `http://127.0.0.1:${backend.port}` }],
+        envs: [{ key: "local", name: "本地", baseUrl: backend.baseUrl }],
         defaultEnvKey: "local"
     });
     try {
@@ -146,8 +156,8 @@ test("#71 --bail：首个失败场景后不再执行后续场景，JSON 标注 n
         assert.equal(JSON.parse(withoutBail.stdout).scenarios.length, 2);
         assert.deepEqual(backend.received.map((item) => item.url), ["/a", "/b"]);
     } finally {
-        backend.server.close();
-        fs.rmSync(dir, { recursive: true, force: true });
+        await closeServer(backend.server);
+        removeDirSafe(dir);
     }
 });
 
@@ -162,7 +172,7 @@ test("#68 --tag：重复参数为 OR，单个参数内逗号为 AND，manual 仍
         { id: "regression", tags: ["regression"], source: scenarioSource("regression", { name: "回归", steps: [{ name: "r", path: "regression" }] }) },
         { id: "manual-smoke", tags: ["smoke"], manual: true, source: scenarioSource("manual-smoke", { name: "手动冒烟", steps: [{ name: "m", path: "manual" }] }) }
     ], {
-        envs: [{ key: "local", name: "本地", baseUrl: `http://127.0.0.1:${backend.port}` }],
+        envs: [{ key: "local", name: "本地", baseUrl: backend.baseUrl }],
         defaultEnvKey: "local"
     });
     try {
@@ -185,8 +195,8 @@ test("#68 --tag：重复参数为 OR，单个参数内逗号为 AND，manual 仍
         assert.equal(or.code, 0);
         assert.deepEqual(idsOf(or.stdout), ["pay", "regression", "smoke"]);
     } finally {
-        backend.server.close();
-        fs.rmSync(dir, { recursive: true, force: true });
+        await closeServer(backend.server);
+        removeDirSafe(dir);
     }
 });
 
@@ -199,7 +209,7 @@ test("#70 --data：CSV/JSONL 逐行注入变量并聚合结果", async () => {
         id: "row",
         source: scenarioSource("row", { name: "按行执行", steps: [{ name: "请求", path: "api/{{vars.id}}" }] })
     }], {
-        envs: [{ key: "local", name: "本地", baseUrl: `http://127.0.0.1:${backend.port}` }],
+        envs: [{ key: "local", name: "本地", baseUrl: backend.baseUrl }],
         defaultEnvKey: "local"
     });
     fs.writeFileSync(path.join(dir, "rows.csv"), "id,note\n1,first\n2,second\n", "utf8");
@@ -219,8 +229,8 @@ test("#70 --data：CSV/JSONL 逐行注入变量并聚合结果", async () => {
         assert.equal(JSON.parse(jsonl.stdout).results.length, 2);
         assert.deepEqual(backend.received.map((item) => item.url), ["/api/3", "/api/4"]);
     } finally {
-        backend.server.close();
-        fs.rmSync(dir, { recursive: true, force: true });
+        await closeServer(backend.server);
+        removeDirSafe(dir);
     }
 });
 
@@ -245,7 +255,7 @@ test("#69 extract scope:suite：CLI 多场景共享登录 token", async () => {
             })
         }
     ], {
-        envs: [{ key: "local", name: "本地", baseUrl: `http://127.0.0.1:${backend.port}` }],
+        envs: [{ key: "local", name: "本地", baseUrl: backend.baseUrl }],
         defaultEnvKey: "local"
     });
     try {
@@ -256,8 +266,8 @@ test("#69 extract scope:suite：CLI 多场景共享登录 token", async () => {
         assert.equal(backend.received[1].url, "/query");
         assert.equal(backend.received[1].headers.authorization, "Bearer cli-token-123456");
     } finally {
-        backend.server.close();
-        fs.rmSync(dir, { recursive: true, force: true });
+        await closeServer(backend.server);
+        removeDirSafe(dir);
     }
 });
 
@@ -270,7 +280,7 @@ test("#58 envs[].vars：配置 vars < 环境 vars < --vars", async () => {
         id: "env-vars",
         source: scenarioSource("env-vars", { name: "环境变量", steps: [{ name: "请求", path: "api/{{vars.tenant}}" }] })
     }], {
-        envs: [{ key: "local", name: "本地", baseUrl: `http://127.0.0.1:${backend.port}`, vars: { tenant: "env" } }],
+        envs: [{ key: "local", name: "本地", baseUrl: backend.baseUrl, vars: { tenant: "env" } }],
         defaultEnvKey: "local",
         vars: { tenant: "config" }
     });
@@ -284,8 +294,8 @@ test("#58 envs[].vars：配置 vars < 环境 vars < --vars", async () => {
         assert.equal(cliRun.code, 0);
         assert.deepEqual(backend.received.map((item) => item.url), ["/api/cli"]);
     } finally {
-        backend.server.close();
-        fs.rmSync(dir, { recursive: true, force: true });
+        await closeServer(backend.server);
+        removeDirSafe(dir);
     }
 });
 
@@ -304,7 +314,7 @@ test("#57 --junit：失败/跳过映射为 failure/skipped，XML 完整转义", 
             ]
         })
     }], {
-        envs: [{ key: "local", name: "本地", baseUrl: `http://127.0.0.1:${backend.port}` }],
+        envs: [{ key: "local", name: "本地", baseUrl: backend.baseUrl }],
         defaultEnvKey: "local"
     });
     const junitPath = path.join(dir, "reports", "junit.xml");
@@ -319,8 +329,8 @@ test("#57 --junit：失败/跳过映射为 failure/skipped，XML 完整转义", 
         assert.match(xml, /失败 &lt;步骤&gt;/);
         assert.doesNotMatch(xml, /<boom>/);
     } finally {
-        backend.server.close();
-        fs.rmSync(dir, { recursive: true, force: true });
+        await closeServer(backend.server);
+        removeDirSafe(dir);
     }
 });
 
@@ -332,7 +342,7 @@ test("#72 --proxy-timeout：非法值报错，合法值透传；超时语义保�
         }, 400);
     });
     const dir = makeProject([], {
-        envs: [{ key: "slow", name: "慢", baseUrl: `http://127.0.0.1:${backend.port}` }],
+        envs: [{ key: "slow", name: "慢", baseUrl: backend.baseUrl }],
         defaultEnvKey: "slow"
     });
     fs.writeFileSync(path.join(dir, "index.html"), "<!doctype html><title>x</title>", "utf8");
@@ -353,18 +363,22 @@ test("#72 --proxy-timeout：非法值报错，合法值透传；超时语义保�
         });
         return { child, port };
     };
+    let fast;
+    let slow;
     try {
-        const fast = await startServe(150);
+        fast = await startServe(150);
         const timedOut = await fetch(`http://127.0.0.1:${fast.port}/api/slow`);
         assert.equal(timedOut.status, 502);
-        fast.child.kill();
+        await stopChild(fast.child);
 
-        const slow = await startServe(1200);
+        slow = await startServe(1200);
         const ok = await fetch(`http://127.0.0.1:${slow.port}/api/slow`);
         assert.equal(ok.status, 200);
-        slow.child.kill();
+        await stopChild(slow.child);
     } finally {
-        backend.server.close();
-        fs.rmSync(dir, { recursive: true, force: true });
+        await stopChild(fast?.child);
+        await stopChild(slow?.child);
+        await closeServer(backend.server);
+        removeDirSafe(dir);
     }
 });

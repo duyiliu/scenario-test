@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { spawn, spawnSync } from "node:child_process";
 import test from "node:test";
 import { buildCapabilities, CONTRACT_VERSION, contract, renderCapabilitiesText } from "../src/index.js";
+import { closeServer, createTempHome, freePort, removeDirSafe, stopChild } from "./fixtures/http-test-utils.mjs";
 
 // Issue #72：serve 的代理空闲超时从硬编码 30 秒外提为 --proxy-timeout <ms>。
 // 缺省仍为 30000；非法值（非正整数、超上限）参数解析期拒绝且报错带参数名。
@@ -19,7 +20,7 @@ for (const key of Object.keys(process.env)) {
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const cli = path.join(root, "src/cli.js");
 // serve 会写用户级项目登记；测试统一隔离，避免污染 ~/.scenario-test/projects.json
-process.env.SCENARIO_TEST_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "scenario-test-issue72-home-"));
+process.env.SCENARIO_TEST_HOME = createTempHome("scenario-test-issue72-home-");
 
 const serveOutputBuffers = new WeakMap();
 
@@ -54,14 +55,6 @@ function waitForOutput(child, pattern) {
 function serveOutput(child) {
     const bufferOf = serveOutputBuffers.get(child);
     return bufferOf ? bufferOf() : "";
-}
-
-async function freePort() {
-    const server = http.createServer();
-    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const port = server.address().port;
-    await new Promise((resolve) => server.close(resolve));
-    return port;
 }
 
 // 慢后端：收到请求后延迟 delayMs 才写响应头，用于触发代理空闲超时
@@ -156,8 +149,8 @@ test("serve：缺省空闲超时为 30 秒，--proxy-timeout 可收紧/放宽（
         assert.equal(tightChild.exitCode, null, "代理超时后 serve 进程应保持存活");
         assert.doesNotMatch(serveOutput(tightChild), /Uncaught|uncaughtException/);
     } finally {
-        for (const child of children) child.kill();
-        await new Promise((resolve) => backend.close(resolve));
-        fs.rmSync(project, { recursive: true, force: true });
+        await Promise.all(children.map((child) => stopChild(child)));
+        await closeServer(backend);
+        removeDirSafe(project);
     }
 });

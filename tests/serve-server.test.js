@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import http from "node:http";
 import test from "node:test";
+import { closeServer, createRequestScope, freePort, removeDirSafe } from "./fixtures/http-test-utils.mjs";
 import {
     buildProxyRequestHeaders,
     connectionNamedHeaders,
@@ -16,27 +17,20 @@ import {
 
 function startBackend(name) {
     const received = [];
+    const scope = createRequestScope();
     const server = http.createServer((request, response) => {
-        received.push({ name, url: request.url, headers: request.headers });
+        const stripped = scope.strip(request.url);
+        if (!stripped) { response.writeHead(404); response.end("out-of-scope"); return; }
+        received.push({ name, url: stripped.url, headers: request.headers });
         response.writeHead(200, { "Content-Type": "application/json" });
-        response.end(JSON.stringify({ name, url: request.url }));
+        response.end(JSON.stringify({ name, url: stripped.url }));
     });
     return new Promise((resolve) => {
-        server.listen(0, "127.0.0.1", () => resolve({ server, received, port: server.address().port }));
+        server.listen(0, "127.0.0.1", () => {
+            const port = server.address().port;
+            resolve({ server, received, port, baseUrl: scope.baseUrl(port) });
+        });
     });
-}
-
-function listen(server) {
-    return new Promise((resolve) => {
-        server.listen(0, "127.0.0.1", () => resolve(server.address().port));
-    });
-}
-
-async function freePort() {
-    const server = http.createServer();
-    const port = await listen(server);
-    await new Promise((resolve) => server.close(resolve));
-    return port;
 }
 
 function rawRequest(port, requestPath, headers = {}) {
@@ -102,12 +96,12 @@ test("#60/#67 serve 按请求环境路由并重写 Origin/Referer，未知环境
     fs.writeFileSync(path.join(workspace, "data.json"), "{\"ok\":true}", "utf8");
     const config = {
         envs: [
-            { key: "a", name: "A", baseUrl: `http://127.0.0.1:${a.port}` },
-            { key: "b", name: "B", baseUrl: `http://127.0.0.1:${b.port}` }
+            { key: "a", name: "A", baseUrl: a.baseUrl },
+            { key: "b", name: "B", baseUrl: b.baseUrl }
         ],
         defaultEnvKey: "a"
     };
-    const defaultTarget = { key: "a", envKey: "a", target: `http://127.0.0.1:${a.port}` };
+    const defaultTarget = { key: "a", envKey: "a", target: a.baseUrl };
     const port = await freePort();
     const server = createServeServer({
         workspace,
@@ -159,10 +153,10 @@ test("#60/#67 serve 按请求环境路由并重写 Origin/Referer，未知环境
         const traversal = await rawRequest(port, "/..%2F..%2Fsecret.txt");
         assert.equal(traversal.status, 403);
     } finally {
-        await new Promise((resolve) => server.close(resolve));
-        a.server.close();
-        b.server.close();
-        fs.rmSync(workspace, { recursive: true, force: true });
+        await closeServer(server);
+        await closeServer(a.server);
+        await closeServer(b.server);
+        removeDirSafe(workspace);
     }
 });
 
@@ -184,9 +178,9 @@ test("#33 serve 代理：无效目标与非静态请求回退转发", async () =
             assert.equal(response.status, 502);
             assert.match(await response.text(), /baseUrl/);
         } finally {
-            await new Promise((resolve) => server.close(resolve));
+            await closeServer(server);
         }
     } finally {
-        fs.rmSync(workspace, { recursive: true, force: true });
+        removeDirSafe(workspace);
     }
 });

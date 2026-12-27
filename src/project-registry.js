@@ -104,12 +104,28 @@ export function readRegistry(home = resolveRegistryHome()) {
     return registry;
 }
 
+function isTransientFsError(error) {
+    return error?.code === "EPERM" || error?.code === "EACCES" || error?.code === "EBUSY";
+}
+
 function writeRegistry(registry, home = resolveRegistryHome()) {
     fs.mkdirSync(home, { recursive: true });
     const file = registryPath(home);
     const temp = `${file}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
     fs.writeFileSync(temp, `${JSON.stringify(registry, null, 2)}\n`, "utf8");
-    fs.renameSync(temp, file);
+    const maxAttempts = 5;
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+        try {
+            fs.renameSync(temp, file);
+            return;
+        } catch (error) {
+            if (!isTransientFsError(error) || attempt === maxAttempts) {
+                try { fs.rmSync(temp, { force: true }); } catch { /* 清理失败不掩盖原错误 */ }
+                throw error;
+            }
+            sleepSync(20 * attempt);
+        }
+    }
 }
 
 function sleepSync(ms) {
@@ -156,7 +172,11 @@ async function withRegistryLock(home, action) {
         } catch {
             // 已关闭时忽略
         }
-        fs.rmSync(lock, { force: true });
+        try {
+            fs.rmSync(lock, { force: true });
+        } catch {
+            // Windows 解锁瞬间若被外部短暂占用，由后续过期锁机制兜底
+        }
     }
 }
 
@@ -195,7 +215,11 @@ function withRegistryLockSync(home, action) {
         } catch {
             // 已关闭时忽略
         }
-        fs.rmSync(lock, { force: true });
+        try {
+            fs.rmSync(lock, { force: true });
+        } catch {
+            // Windows 解锁瞬间若被外部短暂占用，由后续过期锁机制兜底
+        }
     }
 }
 
@@ -269,10 +293,24 @@ export function listProjects(home = resolveRegistryHome()) {
 
 function isPortFree(port, host = "127.0.0.1") {
     return new Promise((resolve) => {
-        const server = net.createServer();
-        server.once("error", () => resolve(false));
+        const sockets = new Set();
+        // 探测只验证能否绑定端口；任何在 listen→close 窗口连入的外部连接（如本机端口扫描器）
+        // 必须立刻销毁，否则 net.Server.close() 会无限等待该连接关闭导致持锁挂死。
+        const server = net.createServer((socket) => {
+            sockets.add(socket);
+            socket.once("close", () => sockets.delete(socket));
+            socket.destroy();
+        });
+        let settled = false;
+        const finish = (value) => {
+            if (settled) return;
+            settled = true;
+            resolve(value);
+        };
+        server.once("error", () => finish(false));
         server.listen(port, host, () => {
-            server.close(() => resolve(true));
+            server.close(() => finish(true));
+            for (const socket of sockets) socket.destroy();
         });
     });
 }

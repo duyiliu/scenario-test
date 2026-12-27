@@ -8,6 +8,7 @@ import { Readable, Writable } from "node:stream";
 import { once } from "node:events";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
+import { closeServer, createRequestScope, freePort, removeDirSafe } from "./fixtures/http-test-utils.mjs";
 import { createEngine } from "../src/engine.js";
 import { defineScenario } from "../src/registry.js";
 import {
@@ -24,13 +25,6 @@ import {
 
 function listen(server) {
     return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server.address().port)));
-}
-
-async function freePort() {
-    const server = http.createServer();
-    const port = await listen(server);
-    await new Promise((resolve) => server.close(resolve));
-    return port;
 }
 
 function requestRaw(port, requestPath, headers = {}) {
@@ -85,8 +79,15 @@ test("#119：createServeServer 拒绝跨站来源的代理请求，且不触达�
     const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "scenario-test-119-ws-"));
     const libraryDist = fs.mkdtempSync(path.join(os.tmpdir(), "scenario-test-119-lib-"));
     const received = [];
+    const scope = createRequestScope();
     const backend = http.createServer((request, response) => {
-        received.push(request.url);
+        const stripped = scope.strip(request.url);
+        if (!stripped) {
+            response.writeHead(404);
+            response.end("out-of-scope");
+            return;
+        }
+        received.push(stripped.url);
         response.writeHead(200, { "Content-Type": "application/json" });
         response.end("{}");
     });
@@ -97,7 +98,7 @@ test("#119：createServeServer 拒绝跨站来源的代理请求，且不触达�
         libraryDist,
         port,
         config: { envs: [] },
-        defaultTarget: { key: "local", envKey: "local", target: `http://127.0.0.1:${backendPort}` }
+        defaultTarget: { key: "local", envKey: "local", target: scope.baseUrl(backendPort) }
     });
     await new Promise((resolve) => server.listen(port, "127.0.0.1", resolve));
     try {
@@ -109,11 +110,10 @@ test("#119：createServeServer 拒绝跨站来源的代理请求，且不触达�
         assert.equal(allowed.status, 200);
         assert.deepEqual(received, ["/api/orders"]);
     } finally {
-        server.closeAllConnections?.();
-        await new Promise((resolve) => server.close(resolve));
-        await new Promise((resolve) => backend.close(resolve));
-        fs.rmSync(workspace, { recursive: true, force: true });
-        fs.rmSync(libraryDist, { recursive: true, force: true });
+        await closeServer(server);
+        await closeServer(backend);
+        removeDirSafe(workspace);
+        removeDirSafe(libraryDist);
     }
 });
 
@@ -166,7 +166,14 @@ test("#119：https 上游默认校验证书，insecure 才放宽（无 openssl �
 test("#119：客户端中断后立即销毁上游请求", async () => {
     let upstreamClosed = null;
     let upstreamStarted = false;
+    const scope = createRequestScope();
     const backend = http.createServer((request, response) => {
+        const stripped = scope.strip(request.url);
+        if (!stripped) {
+            response.writeHead(404);
+            response.end("out-of-scope");
+            return;
+        }
         upstreamStarted = true;
         request.on("close", () => { upstreamClosed = Date.now(); });
         // 持续输出，模拟长连接/轮询；不主动结束
@@ -180,7 +187,7 @@ test("#119：客户端中断后立即销毁上游请求", async () => {
         clientRequest.url = "/api/stream";
         clientRequest.headers = {};
         const response = new MockResponse();
-        proxyRequest(clientRequest, response, `http://127.0.0.1:${backendPort}`, { timeoutMs: 30000 });
+        proxyRequest(clientRequest, response, scope.baseUrl(backendPort), { timeoutMs: 30000 });
         // 等上游真正开始响应，再模拟浏览器关闭页面（请求 aborted + 下游 close）
         const startDeadline = Date.now() + 3000;
         // upstreamStarted 由上游 server 的回调置位，静态分析看不到这条写入路径

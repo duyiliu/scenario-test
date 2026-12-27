@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { closeServer, createRequestScope, removeDirSafe } from "./fixtures/http-test-utils.mjs";
 import { createEngine, defineScenario } from "../src/index.js";
 
 function jsonResponse(body, status = 200) {
@@ -133,8 +134,11 @@ test("extract scope 定义期校验：只允许 step / suite", () => {
 test("CLI run 在一次 run 内按场景清单顺序共享 extract scope:\"suite\" 产物", async () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "scenario-test-cli-suite-"));
     const seen = [];
+    const scope = createRequestScope();
     const server = http.createServer((request, response) => {
-        if (request.url === "/login") {
+        const stripped = scope.strip(request.url);
+        if (!stripped) { response.writeHead(404); response.end("out-of-scope"); return; }
+        if (stripped.pathname === "/login") {
             response.writeHead(200, { "Content-Type": "application/json" });
             response.end(JSON.stringify({ data: { token: "token-from-login" } }));
             return;
@@ -148,7 +152,7 @@ test("CLI run 在一次 run 内按场景清单顺序共享 extract scope:\"suite
     try {
         const port = server.address().port;
         fs.mkdirSync(path.join(directory, "scenarios"));
-        fs.writeFileSync(path.join(directory, "scenario.config.js"), `ScenarioTest.registerConfig(ScenarioTest.defineConfig({envs:[{key:"mock",name:"Mock",baseUrl:"http://127.0.0.1:${port}"}],scenarios:[{id:"login",name:"Login",url:"scenarios/login.js"},{id:"profile",name:"Profile",url:"scenarios/profile.js"}]}));`, "utf8");
+        fs.writeFileSync(path.join(directory, "scenario.config.js"), `ScenarioTest.registerConfig(ScenarioTest.defineConfig({envs:[{key:"mock",name:"Mock",baseUrl:${JSON.stringify(scope.baseUrl(port))}}],scenarios:[{id:"login",name:"Login",url:"scenarios/login.js"},{id:"profile",name:"Profile",url:"scenarios/profile.js"}]}));`, "utf8");
         fs.writeFileSync(path.join(directory, "scenarios/login.js"), `ScenarioTest.registerScenario("login",ScenarioTest.defineScenario({name:"Login",steps:[{name:"登录",method:"POST",path:"login",extract:[{name:"loginToken",path:"data.token",scope:"suite"}]}]}));`, "utf8");
         fs.writeFileSync(path.join(directory, "scenarios/profile.js"), `ScenarioTest.registerScenario("profile",ScenarioTest.defineScenario({name:"Profile",steps:[{name:"复用 token",path:"profile",request:{headers:{Authorization:"Bearer {{suite.loginToken}}"}},assertions:[{path:"authorized",equals:true}]}]}));`, "utf8");
         const cli = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../src/cli.js");
@@ -166,24 +170,26 @@ test("CLI run 在一次 run 内按场景清单顺序共享 extract scope:\"suite
         assert.deepEqual(seen, ["Bearer token-from-login"], "第二个场景应复用第一个场景写入 suite 的 token");
         assert.match(result.stdout, /\[PASS\] 复用 token/);
     } finally {
-        server.close();
-        fs.rmSync(directory, { recursive: true, force: true });
+        await closeServer(server);
+        removeDirSafe(directory);
     }
 });
 
 test("CLI --concurrency > 1：每个场景使用启动时 suite 快照，避免读到其他场景的半写入状态", async () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "scenario-test-cli-suite-concurrent-"));
     const checkHeaders = [];
+    const scope = createRequestScope();
     const server = http.createServer((request, response) => {
-        const url = new URL(request.url, "http://127.0.0.1");
-        if (url.pathname === "/login") {
+        const stripped = scope.strip(request.url);
+        if (!stripped) { response.writeHead(404); response.end("out-of-scope"); return; }
+        if (stripped.pathname === "/login") {
             setTimeout(() => {
                 response.writeHead(200, { "Content-Type": "application/json" });
                 response.end(JSON.stringify({ token: "late-token" }));
             }, 60);
             return;
         }
-        if (url.pathname === "/hold") {
+        if (stripped.pathname === "/hold") {
             // 比登录慢：reader 的第二步骤在 writer 完成后才执行，若共享活动对象会读到 late-token
             setTimeout(() => {
                 response.writeHead(200, { "Content-Type": "application/json" });
@@ -199,7 +205,7 @@ test("CLI --concurrency > 1：每个场景使用启动时 suite 快照，避免�
     try {
         const port = server.address().port;
         fs.mkdirSync(path.join(directory, "scenarios"));
-        fs.writeFileSync(path.join(directory, "scenario.config.js"), `ScenarioTest.registerConfig(ScenarioTest.defineConfig({envs:[{key:"mock",name:"Mock",baseUrl:"http://127.0.0.1:${port}"}],scenarios:[{id:"login",name:"Login",url:"scenarios/login.js"},{id:"reader",name:"Reader",url:"scenarios/reader.js"}]}));`, "utf8");
+        fs.writeFileSync(path.join(directory, "scenario.config.js"), `ScenarioTest.registerConfig(ScenarioTest.defineConfig({envs:[{key:"mock",name:"Mock",baseUrl:${JSON.stringify(scope.baseUrl(port))}}],scenarios:[{id:"login",name:"Login",url:"scenarios/login.js"},{id:"reader",name:"Reader",url:"scenarios/reader.js"}]}));`, "utf8");
         fs.writeFileSync(path.join(directory, "scenarios/login.js"), `ScenarioTest.registerScenario("login",ScenarioTest.defineScenario({name:"Login",steps:[{name:"登录",method:"POST",path:"login",extract:[{name:"loginState",path:"token",scope:"suite"}]}]}));`, "utf8");
         fs.writeFileSync(path.join(directory, "scenarios/reader.js"), `ScenarioTest.registerScenario("reader",ScenarioTest.defineScenario({name:"Reader",steps:[{name:"等待登录完成",path:"hold",status:200},{name:"读取启动快照",path:"check",request:{headers:{"X-Suite-Token":"{{suite.loginState}}"}},assertions:[{path:"token",equals:null}]}]}));`, "utf8");
         const cli = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../src/cli.js");
@@ -219,7 +225,7 @@ test("CLI --concurrency > 1：每个场景使用启动时 suite 快照，避免�
         assert.deepEqual(payload.scenarios[0].suite, { loginState: "late-token" });
         assert.deepEqual(payload.scenarios[1].suite, {}, "reader 的报告不得混入 writer 在 reader 执行期间写入的变量");
     } finally {
-        server.close();
-        fs.rmSync(directory, { recursive: true, force: true });
+        await closeServer(server);
+        removeDirSafe(directory);
     }
 });
