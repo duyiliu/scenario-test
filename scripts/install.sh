@@ -5,8 +5,8 @@
 # 使用方法：
 #   ./install.sh
 #   ./install.sh /path/to/project scenario-test
-#   ./install.sh /path/to/project scenario-test "https://nexus.example.com/repository/scenario-test/v0.16.0"
-#   curl -fsSL https://raw.githubusercontent.com/duyiliu/scenario-test/v0.16.0/scripts/install.sh | bash -s -- /path/to/project scenario-test
+#   ./install.sh /path/to/project scenario-test "https://nexus.example.com/repository/scenario-test/v0.17.0"
+#   curl -fsSL https://raw.githubusercontent.com/duyiliu/scenario-test/v0.17.0/scripts/install.sh | bash -s -- /path/to/project scenario-test
 #
 # 原理：免 npm 安装 —— 按固定版本从 GitHub Release 下载整包运行时
 #       scenario-test-runtime-v<版本>.tar.gz 到用户级版本目录
@@ -25,7 +25,7 @@ PROJECT_DIR="${1:-.}"
 TARGET_DIR="${2:-scenario-test}"
 SOURCE="${3:-${SCENARIO_TEST_SOURCE:-}}"
 SKIP_DOCTOR="${SKIP_DOCTOR:-false}"
-SCENARIO_TEST_VERSION="${SCENARIO_TEST_VERSION:-0.16.0}"
+SCENARIO_TEST_VERSION="${SCENARIO_TEST_VERSION:-0.17.0}"
 ARCHIVE_NAME="scenario-test-runtime-v${SCENARIO_TEST_VERSION}.tar.gz"
 DEFAULT_SOURCE="https://github.com/duyiliu/scenario-test/releases/download/v${SCENARIO_TEST_VERSION}"
 

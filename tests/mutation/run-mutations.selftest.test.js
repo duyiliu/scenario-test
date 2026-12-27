@@ -96,6 +96,34 @@ function withRepo(inputs, body) {
     }
 }
 
+test("隔离副本保留综合测试所需的共享 fixture", () => {
+    const testSource = `import assert from "node:assert/strict";
+import test from "node:test";
+import { answer } from "../src/lib.js";
+import { expected } from "./fixtures/comprehensive/helper.mjs";
+test("S1 answer 返回共享 fixture 的值", () => assert.equal(answer(), expected));
+`;
+    withRepo({ lib: BASE_LIB, testSource }, (dir, copiesBefore) => {
+        fs.writeFileSync(path.join(dir, "tests", "fixtures", "shared.mjs"), "export const expected = 41;\n");
+        fs.writeFileSync(path.join(dir, "tests", "fixtures", "comprehensive", "helper.mjs"), 'export { expected } from "../shared.mjs";\n');
+        const mutations = writeMutations(dir, [{
+            id: "shared-fixture",
+            description: "验证共享 fixture 可用",
+            file: "src/lib.js",
+            find: "return 41;",
+            replace: "return 42;",
+            testFile: SYNTH_TEST,
+            testName: "S1 answer 返回共享 fixture 的值",
+            expect: "killed"
+        }]);
+        const run = runRunner(dir, { mutations });
+        assert.equal(run.report.baseline.ok, true, JSON.stringify(run.report.checkouts));
+        assert.equal(run.result.status, 0, run.result.stderr);
+        assert.equal(run.report.summary.killed, 1);
+        assertSingleCleanReport(run, copiesBefore);
+    });
+});
+
 test("正常路径：killed 与等价控制组并存，报告唯一、副本清理、退出码 0", () => {
     withRepo({ lib: BASE_LIB, testSource: BASE_TEST }, (dir, copiesBefore) => {
         const mutations = writeMutations(dir, [

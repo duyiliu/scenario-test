@@ -13,14 +13,14 @@
 **官方安装（固定版本）：**
 
 ```bash
-# 用户级全局安装；#v0.16.0 钉住 Git Tag，按提示选择你使用的 Agent
-npx skills add duyiliu/scenario-test#v0.16.0 --skill scenario-test -g
+# 用户级全局安装；#v0.17.0 钉住 Git Tag，按提示选择你使用的 Agent
+npx skills add duyiliu/scenario-test#v0.17.0 --skill scenario-test -g
 ```
 
 **国内网络加速安装（第三方 `skills-cn`）：**
 
 ```bash
-npx skills-cn@latest add duyiliu/scenario-test#v0.16.0 --skill scenario-test -g -y
+npx skills-cn@latest add duyiliu/scenario-test#v0.17.0 --skill scenario-test -g -y
 ```
 
 两种方式均从本仓库安装 `scenario-test` Skill。`skills-cn` 为第三方 CLI，其自身版本不保证与官方同步；`-g` 表示用户级安装，`-y` 跳过交互确认。
@@ -50,12 +50,12 @@ Skill 只携带文本规则与脚本；运行时按版本下载到用户级目�
 
 ```powershell
 # Windows PowerShell
-irm https://raw.githubusercontent.com/duyiliu/scenario-test/v0.16.0/scripts/install.ps1 | iex
+irm https://raw.githubusercontent.com/duyiliu/scenario-test/v0.17.0/scripts/install.ps1 | iex
 ```
 
 ```bash
 # macOS / Linux
-curl -fsSL https://raw.githubusercontent.com/duyiliu/scenario-test/v0.16.0/scripts/install.sh | bash -s -- . scenario-test
+curl -fsSL https://raw.githubusercontent.com/duyiliu/scenario-test/v0.17.0/scripts/install.sh | bash -s -- . scenario-test
 ```
 
 脚本从 GitHub Release 下载 `scenario-test-runtime-v<版本>.tar.gz`，先校验同名 `.sha256`，解压后再按包内 `release.json` 逐文件核对，全部通过才写入运行时目录；不会执行 `npm install`。内网与离线环境的指定方式见[自定义下载源](#自定义下载源)。
@@ -395,7 +395,7 @@ ScenarioTest.registerScenario("member-join", ScenarioTest.defineScenario({
 Skill 按 Git Tag 钉版本安装，升级时**把 Tag 换成目标版本重新安装**即可（覆盖同名 Skill）：
 
 ```bash
-npx skills add duyiliu/scenario-test#v0.16.0 --skill scenario-test -g
+npx skills add duyiliu/scenario-test#v0.17.0 --skill scenario-test -g
 ```
 
 未钉版本（安装时省略 `#`）的安装可执行 `npx skills update scenario-test -g` 跟随默认分支。其他安装方式按所用工具的更新流程操作；更新后建议开启新会话，再检查工具是否加载了新版 Skill。已安装的运行时版本可查看 `~/.scenario-test/runtime/<版本>/release.json` 的 `version`。
@@ -420,7 +420,7 @@ Skill 会先确认当前项目、目标发布版本和安装来源，再更新�
 无外网时，先准备对应版本的安装脚本及[内网运行时文件](#自定义下载源)，例如：
 
 ```powershell
-.\install.ps1 -Source "https://nexus.example.com/repository/scenario-test/v0.16.0"
+.\install.ps1 -Source "https://nexus.example.com/repository/scenario-test/v0.17.0"
 ```
 
 升级完成后执行：

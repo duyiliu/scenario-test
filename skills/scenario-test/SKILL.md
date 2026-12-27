@@ -2,7 +2,7 @@
 name: scenario-test
 description: 为当前业务项目接入、设计、维护、诊断或执行 scenario-test HTTP 场景及其浏览器 E2E 测试。普通单元测试、代码审查和无关 E2E 测试不要触发。
 metadata:
-  version: "0.16.0"
+  version: "0.17.0"
 ---
 
 # scenario-test：全局入口，多业务项目独立使用
